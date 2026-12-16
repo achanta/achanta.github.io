@@ -2,20 +2,20 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
   xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
-    <loc>https://example.org/posts/16_11_2026_associative_memory_in_machines/</loc>
+    <loc>https://achanta.github.io/posts/16_11_2026_associative_memory_in_machines/</loc>
     <lastmod>2026-11-16T00:00:00+00:00</lastmod>
   </url><url>
-    <loc>https://example.org/</loc>
+    <loc>https://achanta.github.io/</loc>
     <lastmod>2026-11-16T00:00:00+00:00</lastmod>
   </url><url>
-    <loc>https://example.org/posts/</loc>
+    <loc>https://achanta.github.io/posts/</loc>
     <lastmod>2026-11-16T00:00:00+00:00</lastmod>
   </url><url>
-    <loc>https://example.org/posts/04_11_26_differentiable_boosting/</loc>
+    <loc>https://achanta.github.io/posts/04_11_26_differentiable_boosting/</loc>
     <lastmod>2026-11-04T00:00:00+00:00</lastmod>
   </url><url>
-    <loc>https://example.org/categories/</loc>
+    <loc>https://achanta.github.io/categories/</loc>
   </url><url>
-    <loc>https://example.org/tags/</loc>
+    <loc>https://achanta.github.io/tags/</loc>
   </url>
 </urlset>
