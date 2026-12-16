@@ -1,0 +1,11 @@
+Simple experiment and its results led to investigating flat minima.
+
+- generalization gap
+- flatness of minima
+- getting there
+	-- architectural features (residual connections)
+	-- training data augmentation / more data
+	-- regularization (weight decay, dropout, multi-tasking)
+	-- sharpness aware training (SAM, ASAM)
+	-- flatness seeking optimization (ASGD, Adam, LION, SmoothOut)
+	-- model averaging (SWA, EMA)

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+	<channel>
+		<title>Posts on My New Hugo Project</title>
+		<link>https://example.org/posts/</link>
+		<description>Recent content in Posts on My New Hugo Project</description>
+		<generator>Hugo</generator>
+		<language>en-us</language>
+		
+		
+		
+		
+			<lastBuildDate>Mon, 16 Nov 2026 00:00:00 +0000</lastBuildDate>
+		
+			<atom:link href="https://example.org/posts/index.xml" rel="self" type="application/rss+xml" />
+			<item>
+				<title>Associative Memory in Machines: From Outer Products to Test-Time Training</title>
+				<link>https://example.org/posts/16_11_2026_associative_memory_in_machines/</link>
+				<pubDate>Mon, 16 Nov 2026 00:00:00 +0000</pubDate>
+				<guid>https://example.org/posts/16_11_2026_associative_memory_in_machines/</guid>
+				<description>&lt;p&gt;A language model can recall an obscure fact, continue a story it has only half read, and pick up a new pattern from a few examples in its prompt. All three are acts of memory: something was stored earlier, and the current input retrieves it.&lt;/p&gt;&#xA;&lt;p&gt;Alex Wang&amp;rsquo;s post &lt;em&gt;You could have invented transformers from memory&lt;/em&gt; &lt;a href=&#34;#references&#34;&gt;[1]&lt;/a&gt; makes this precise for a single layer. It reads a linear layer, an MLP and self-attention as &lt;em&gt;memory stores&lt;/em&gt; that hold key–value pairs, and it compares them by one quantity: how much the other memories get in the way when you recall one. From that alone, the standard transformer layers fall out one after another.&lt;/p&gt;</description>
+			</item>
+			<item>
+				<title>Differentiable Decision Trees and Gradient Boosting</title>
+				<link>https://example.org/posts/04_11_26_differentiable_boosting/</link>
+				<pubDate>Wed, 04 Nov 2026 00:00:00 +0000</pubDate>
+				<guid>https://example.org/posts/04_11_26_differentiable_boosting/</guid>
+				<description>&lt;p&gt;Decision trees and neural networks can share the same computation tools. A tree prediction can be written as routing weights multiplied by leaf values. Replacing hard routing decisions with smooth gates then lets us train the split parameters and leaf values by backpropagation.&lt;/p&gt;&#xA;&lt;p&gt;That opens several possibilities: train soft trees one at a time using gradient boosting, train an ensemble jointly, or combine the two procedures. Understanding the difference between these choices is essential to understanding what “differentiable gradient boosting” means.&lt;/p&gt;</description>
+			</item>
+	</channel>
+</rss>

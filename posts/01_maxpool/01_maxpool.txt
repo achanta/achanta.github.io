@@ -1,0 +1,2 @@
+maxpool is the unsung hero of feedforward image classification networks. What is perhaps known but is not overtly spoken of is how powerful it is in filtering information as we go into the deeper layers of a network. maxpool allows for non-uniform sampling of the output of a layer and is sufficient as a non-linearity for neural netoworks. To prove this I saw result for CIFAR10 and CIFAR100 classification using a simple feed-forward CNN with and without ReLU.
+

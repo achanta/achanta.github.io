@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en-us">
+  <head><script src="/livereload.js?mindelay=10&amp;v=2&amp;port=1313&amp;path=livereload" data-no-instant defer></script>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Border-Artifact-Free FFT Filtering with Normalized Convolution | My New Hugo Project</title>
+    <link rel="stylesheet" href="/css/style.css" />
+    <link rel="stylesheet" href="/css/fonts.css" />
+    <script>
+MathJax = {
+  tex: {
+    inlineMath: [['$', '$'], ['\\(', '\\)']],
+    displayMath: [['$$', '$$'], ['\\[', '\\]']]
+  }
+};
+</script>
+<script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+
+  </head>
+
+  <body>
+    <nav>
+    <ul class="menu">
+      
+    </ul>
+    <hr/>
+    </nav>
+
+<div class="article-meta">
+<h1><span class="title">Border-Artifact-Free FFT Filtering with Normalized Convolution</span></h1>
+
+<h2 class="date">2026/03/05</h2>
+</div>
+
+<main>
+<p>Large blur kernels are expensive. A Gaussian with $\sigma=50$, truncated at $3\sigma$, has a half-support of $L=150$ pixels, so a direct two-dimensional convolution touches about $301^2\approx 9\times10^4$ samples per output pixel. A separable implementation helps, but its cost still grows with the kernel. The FFT <a href="#references">[1]</a> makes the cost essentially independent of kernel size:</p>
+<p>$$
+I \ast h = \mathcal{F}^{-1}{\mathcal{F}(I)\cdot\mathcal{F}(h)}.
+$$</p>
+<p>The catch is that the DFT treats every signal as periodic. Multiplying spectra computes a <em>circular</em> convolution, so pixels near the right edge leak into the left edge, the top into the bottom. This article describes a simple fix that uses normalized convolution and computes it exactly with FFTs. The same fix also handles arbitrary binary or soft validity masks. It also covers what the fix does <em>not</em> give you, which matters just as much.</p>
+<h2 id="the-problem-three-ways-to-get-the-border-wrong">The problem: three ways to get the border wrong</h2>
+<p>Filtering an image with FFTs can go wrong at the border in three distinct ways:</p>
+<ol>
+<li><strong>Wrap-around.</strong> Apply the FFT directly and the image becomes a torus. Content from one side contaminates the other.</li>
+<li><strong>Zero bias.</strong> Zero-pad the image first and the wrap-around disappears, but every out-of-image sample now counts as black. Borders darken.</li>
+<li><strong>Invented data.</strong> Pad by reflection, replication, or smooth extrapolation instead. The zero bias disappears, but the filter now averages values that were never observed.</li>
+</ol>
+<p><img src="./quadrants-original.png" alt="Synthetic four-quadrant test image.">
+<img src="./quadrants-standard-fft.png" alt="Standard FFT blur: opposite quadrants bleed into each other through circular wrap-around.">
+<img src="./quadrants-nc-fft.png" alt="NC-FFT blur: no wrap-around and no darkening at the border."></p>
+<p><em>Four-quadrant image (left), standard FFT Gaussian blur with $\sigma=11$ (middle), and the normalized FFT filter described below (right).</em></p>
+<h2 id="the-operator-we-actually-want">The operator we actually want</h2>
+<p>For a nonnegative averaging kernel, a natural finite-domain convention is: use only the samples that exist, and rescale by the kernel mass that landed on them <a href="#references">[2]</a>. For a pixel $\mathbf p$ in domain $\Omega$, with $\mathcal S(\mathbf p)={\mathbf k:\mathbf p-\mathbf k\in\Omega}$ the in-bounds taps,</p>
+<p>$$
+Y(\mathbf p)=\frac{\sum_{\mathbf k\in\mathcal S(\mathbf p)} h[\mathbf k],I[\mathbf p-\mathbf k]}{\sum_{\mathbf k\in\mathcal S(\mathbf p)} h[\mathbf k]}.
+$$</p>
+<p>In the interior, the denominator is 1 and this is ordinary filtering. At an edge, about half the kernel is missing, and the output is the weighted average of the half that remains. Call this <em>normalized truncation</em>.</p>
+<p>It is a definition, not an oracle. It says what we want the finite-domain filter to compute. It does not claim to predict what lies outside the image.</p>
+<h2 id="normalized-convolution-generalizes-it">Normalized convolution generalizes it</h2>
+<p>Normalized convolution, introduced by Knutsson and Westin <a href="#references">[3]</a>, for exactly this kind of incomplete data. Given an image $I$, a kernel $h$, and a validity or certainty map $M\in[0,1]$,</p>
+<p>$$
+\mathrm{NC}(I,M,h)=\frac{h\ast(I\cdot M)}{\max(h\ast M,\ \varepsilon)}.
+$$</p>
+<p>The numerator accumulates valid samples weighted by the kernel. The denominator measures how much kernel mass fell on valid data. With $M=1$ inside the image and $0$ outside, this is exactly normalized truncation. This is the zeroth-order, constant-basis case of Knutsson and Westin&rsquo;s general framework.</p>
+<p>The point is that $M$ need not describe the image border:</p>
+<ul>
+<li><strong>Image borders:</strong> $M=1$ inside, $0$ outside.</li>
+<li><strong>Excluded regions:</strong> $M$ is a background map, so the foreground never contaminates a background blur.</li>
+<li><strong>Sparse samples:</strong> $M$ marks the few known pixels, and a single pass spreads them into a dense estimate <a href="#references">[4]</a>.</li>
+<li><strong>Soft masks:</strong> fractional $M$ encodes partial coverage or confidence, with no thresholding.</li>
+</ul>
+<p>The same &ldquo;filter the data and the weights, then divide&rdquo; idea shows up elsewhere, for example in the slicing step of the bilateral grid of Paris and Durand <a href="#references">[5]</a>.</p>
+<h2 id="computing-it-exactly-with-ffts">Computing it exactly with FFTs</h2>
+<p>Both the numerator and the denominator are ordinary linear convolutions of zero-extended arrays. Embed them in an array large enough that circular wrap-around lands only on zeros, and the FFT computes them exactly:</p>
+<ol>
+<li>Zero-pad $I\cdot M$ and $M$.</li>
+<li>Compute $\hat N=\mathcal F^{-1}{\mathcal F(I\cdot M),\mathcal F(h)}$ and $\hat D=\mathcal F^{-1}{\mathcal F(M),\mathcal F(h)}$.</li>
+<li>Divide, $Y=\hat N/\max(\hat D,\varepsilon)$, and crop to the original size.</li>
+</ol>
+<p><strong>How much padding?</strong> For a kernel of half-support $L$, padding by $P=L$ on every side is clearly enough. You only keep the original-size crop, though, so $P\ge\lceil L/2\rceil$ per side already suffices. Taps that wrap around then land in the zero guard band instead of on the opposite edge of the image. Equivalently, you can pad by $L$ on one side only, which is what the code below does.</p>
+<p><strong>Why &ldquo;nonnegative averaging kernel&rdquo;?</strong> With a nonnegative kernel, the denominator is a sum of nonnegative weights. It is zero only where no valid sample is in reach. A kernel with negative lobes can make the denominator vanish or change sign while valid data are nearby. Normalized convolution is then no longer a weighted average.</p>
+<p>Here is a compact NumPy implementation:</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-python" data-lang="python"><span style="display:flex;"><span><span style="color:#f92672">import</span> numpy <span style="color:#66d9ef">as</span> np
+</span></span><span style="display:flex;"><span><span style="color:#f92672">from</span> scipy <span style="color:#f92672">import</span> fft
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">def</span> <span style="color:#a6e22e">nc_fft</span>(image, kernel, mask<span style="color:#f92672">=</span><span style="color:#66d9ef">None</span>, eps<span style="color:#f92672">=</span><span style="color:#ae81ff">1e-12</span>):
+</span></span><span style="display:flex;"><span>    <span style="color:#e6db74">&#34;&#34;&#34;Zeroth-order normalized convolution, computed exactly with FFTs.
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    image, mask: (H, W) arrays; mask in [0, 1] (default: all ones).
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    kernel: odd-sized, nonnegative, centred at (kh // 2, kw // 2).
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    Returns NaN where no valid sample is within the kernel&#39;s reach.
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;&#34;&#34;</span>
+</span></span><span style="display:flex;"><span>    H, W <span style="color:#f92672">=</span> image<span style="color:#f92672">.</span>shape
+</span></span><span style="display:flex;"><span>    mask <span style="color:#f92672">=</span> np<span style="color:#f92672">.</span>ones_like(image) <span style="color:#66d9ef">if</span> mask <span style="color:#f92672">is</span> <span style="color:#66d9ef">None</span> <span style="color:#66d9ef">else</span> mask
+</span></span><span style="display:flex;"><span>    kh, kw <span style="color:#f92672">=</span> kernel<span style="color:#f92672">.</span>shape
+</span></span><span style="display:flex;"><span>    ry, rx <span style="color:#f92672">=</span> kh <span style="color:#f92672">//</span> <span style="color:#ae81ff">2</span>, kw <span style="color:#f92672">//</span> <span style="color:#ae81ff">2</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#75715e"># One-sided padding by the half-support suffices for the retained crop;</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#75715e"># rounding up to a fast FFT length is free and matters a lot (see below).</span>
+</span></span><span style="display:flex;"><span>    shape <span style="color:#f92672">=</span> (fft<span style="color:#f92672">.</span>next_fast_len(H <span style="color:#f92672">+</span> ry), fft<span style="color:#f92672">.</span>next_fast_len(W <span style="color:#f92672">+</span> rx))
+</span></span><span style="display:flex;"><span>    k <span style="color:#f92672">=</span> np<span style="color:#f92672">.</span>zeros(shape)
+</span></span><span style="display:flex;"><span>    k[:kh, :kw] <span style="color:#f92672">=</span> kernel
+</span></span><span style="display:flex;"><span>    k <span style="color:#f92672">=</span> np<span style="color:#f92672">.</span>roll(k, (<span style="color:#f92672">-</span>ry, <span style="color:#f92672">-</span>rx), axis<span style="color:#f92672">=</span>(<span style="color:#ae81ff">0</span>, <span style="color:#ae81ff">1</span>))     <span style="color:#75715e"># kernel centre -&gt; index (0, 0)</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#75715e"># The kernel is real, so numerator and denominator can share one</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#75715e"># complex transform: Re -&gt; h*(I*M), Im -&gt; h*M.</span>
+</span></span><span style="display:flex;"><span>    z <span style="color:#f92672">=</span> image <span style="color:#f92672">*</span> mask <span style="color:#f92672">+</span> <span style="color:#ae81ff">1</span>j <span style="color:#f92672">*</span> mask
+</span></span><span style="display:flex;"><span>    out <span style="color:#f92672">=</span> fft<span style="color:#f92672">.</span>ifft2(fft<span style="color:#f92672">.</span>fft2(z, s<span style="color:#f92672">=</span>shape) <span style="color:#f92672">*</span> fft<span style="color:#f92672">.</span>fft2(k))[:H, :W]
+</span></span><span style="display:flex;"><span>    num, den <span style="color:#f92672">=</span> out<span style="color:#f92672">.</span>real, out<span style="color:#f92672">.</span>imag
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">return</span> np<span style="color:#f92672">.</span>where(den <span style="color:#f92672">&gt;</span> eps, num <span style="color:#f92672">/</span> np<span style="color:#f92672">.</span>maximum(den, eps), np<span style="color:#f92672">.</span>nan)
+</span></span></code></pre></div><p>I checked this snippet against direct <code>scipy.ndimage.convolve</code> normalized convolution, using asymmetric random kernels and boundary, sparse, and soft masks. It agrees to about $10^{-15}$. Two details are easy to get wrong:</p>
+<ul>
+<li><strong>Kernel centring.</strong> The kernel has to be circularly shifted so that its centre sits at index $(0,0)$. Otherwise the output is translated by $L$ pixels.</li>
+<li><strong>The support test.</strong> At unsupported pixels, the FFT does not return an exact zero. It returns rounding noise around $10^{-17}$. Decide explicitly which outputs count as supported rather than dividing blindly.</li>
+</ul>
+<p>When the kernel and mask stay fixed across calls, as with the image-border mask applied to a video, the kernel transform and the denominator can be cached. Each call then costs a single FFT pair.</p>
+<h2 id="masks-that-are-not-borders-background-blur">Masks that are not borders: background blur</h2>
+<p>A classic photographic effect blurs the background and keeps the subject sharp. The naive approach blurs the whole frame and then pastes the subject back in. Near the subject, though, the blur has already averaged in foreground pixels, and you get a halo.</p>
+<p>With normalized convolution, set $M$ to the <em>background</em> probability: 1 for background, 0 for foreground, and fractional values on hair strands and other partial-coverage pixels. Background outputs are then built only from background samples. A soft matte can be used directly, without thresholding.</p>
+<figure style="margin: 1.5em 0;">
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 6px;">
+    
+<div style="text-align: center;">
+  <img src="./fgbg-original.png" alt="(a) Original" loading="lazy" style="width: 100%; height: auto; display: block;">
+  <div style="font-size: 0.8em; margin-top: 2px;">(a) Original</div>
+</div>
+
+<div style="text-align: center;">
+  <img src="./fgbg-mask.png" alt="(b) Background mask $M$" loading="lazy" style="width: 100%; height: auto; display: block;">
+  <div style="font-size: 0.8em; margin-top: 2px;">(b) Background mask $M$</div>
+</div>
+
+<div style="text-align: center;">
+  <img src="./fgbg-naive.png" alt="(c) Naive ($M=1$)" loading="lazy" style="width: 100%; height: auto; display: block;">
+  <div style="font-size: 0.8em; margin-top: 2px;">(c) Naive ($M=1$)</div>
+</div>
+
+<div style="text-align: center;">
+  <img src="./fgbg-nc.png" alt="(d) NC-FFT" loading="lazy" style="width: 100%; height: auto; display: block;">
+  <div style="font-size: 0.8em; margin-top: 2px;">(d) NC-FFT</div>
+</div>
+
+<div style="text-align: center;">
+  <img src="./fgbg-crop-naive.png" alt="(e) Naive (crop)" loading="lazy" style="width: 100%; height: auto; display: block;">
+  <div style="font-size: 0.8em; margin-top: 2px;">(e) Naive (crop)</div>
+</div>
+
+<div style="text-align: center;">
+  <img src="./fgbg-crop-nc.png" alt="(f) NC-FFT (crop)" loading="lazy" style="width: 100%; height: auto; display: block;">
+  <div style="font-size: 0.8em; margin-top: 2px;">(f) NC-FFT (crop)</div>
+</div>
+
+
+  </div>
+  <figcaption style="font-size: 0.9em; font-style: italic; margin-top: 0.6em;">Background blur with $\sigma=50$ and a soft video-matting mask. (a) Original. (b) Background mask $M$: white is valid background, black is excluded foreground, grey is partial coverage at individual hair strands. (c, e) Blurring with $M=1$ and then compositing the foreground back leaves a dark halo, because hair colours bleed into the adjacent background. (d, f) Normalized convolution uses only background-side samples, and the halo is gone. (e, f) are 3× crops of the top-hair boundary.</figcaption>
+</figure>
+
+<h2 id="is-it-exact-yes-for-the-operator-it-defines">Is it exact? Yes, for the operator it defines</h2>
+<p>The first experiment compares different implementations of the <em>same</em> operator. A dense spatial evaluation of normalized convolution serves as the reference. Against it, the study compared separable spatial code, a C implementation, DIPlib&rsquo;s FIR normalized convolution <a href="#references">[6]</a>, and the FFT version. The comparison covered Gaussians with $\sigma\in{1,3,11,25}$, random positive non-separable kernels, and six masks: the image border, random sampling at three densities, a structured hole, and a soft ramp. All in float64:</p>
+<table>
+	<thead>
+			<tr>
+					<th>Implementation</th>
+					<th style="text-align: right">Cases</th>
+					<th style="text-align: right">Worst max. abs. error</th>
+					<th style="text-align: right">Worst PSNR (dB)</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>C separable NC</td>
+					<td style="text-align: right">6</td>
+					<td style="text-align: right">$4.0\times10^{-12}$</td>
+					<td style="text-align: right">288.3</td>
+			</tr>
+			<tr>
+					<td>Spatial separable NC</td>
+					<td style="text-align: right">36</td>
+					<td style="text-align: right">$4.0\times10^{-12}$</td>
+					<td style="text-align: right">288.4</td>
+			</tr>
+			<tr>
+					<td>DIPlib NC (FIR)</td>
+					<td style="text-align: right">36</td>
+					<td style="text-align: right">$3.8\times10^{-12}$</td>
+					<td style="text-align: right">288.7</td>
+			</tr>
+			<tr>
+					<td><strong>NC-FFT</strong></td>
+					<td style="text-align: right">72</td>
+					<td style="text-align: right">$1.6\times10^{-9}$</td>
+					<td style="text-align: right">258.5</td>
+			</tr>
+	</tbody>
+</table>
+<p>The FFT version&rsquo;s worst case occurs at 10% random sampling. There, some outputs are supported by very little kernel mass, and dividing by that small number amplifies ordinary FFT rounding. In float32, the same effect is much stronger, so weakly supported outputs need to be flagged, not just divided.</p>
+<h2 id="is-it-the-best-boundary-condition-no-and-that-is-fine">Is it the best boundary condition? No, and that is fine</h2>
+<p>A different question is easy to conflate with the first one. Suppose the image is a window onto a larger scene. What would the blur have looked like if the surrounding pixels had actually been recorded?</p>
+<p>You can measure that directly. Take a full image from the Berkeley Segmentation Dataset (BSDS300) <a href="#references">[7]</a> and cut out a centred $224\times224$ window. BSDS images are $481\times321$ (or $321\times481$), so the window sits at least 48 pixels from every edge. Blur the <em>whole</em> image with an ordinary convolution and crop the result to the window. Every kernel tap for every window pixel lands on real data, so this reference estimates nothing. Each method then receives only the window and has to reproduce the reference.</p>
+<p><img src="./crop-oracle-context.png" alt="The held-out-context oracle: the full scene, the window each method sees, the reference blur, and the best method&rsquo;s output."></p>
+<p>Over all 300 BSDS images:</p>
+<table>
+	<thead>
+			<tr>
+					<th>Method</th>
+					<th style="text-align: right">$\sigma=11$ mean PSNR</th>
+					<th style="text-align: right">Border ring</th>
+					<th style="text-align: right">$\sigma=15$ mean PSNR</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>Partial convolution <a href="#references">[8]</a></td>
+					<td style="text-align: right">22.35</td>
+					<td style="text-align: right">19.36</td>
+					<td style="text-align: right">20.72</td>
+			</tr>
+			<tr>
+					<td>Zero extension <a href="#references">[9]</a></td>
+					<td style="text-align: right">23.30</td>
+					<td style="text-align: right">20.32</td>
+					<td style="text-align: right">21.93</td>
+			</tr>
+			<tr>
+					<td>Linear extrapolation <a href="#references">[10]</a></td>
+					<td style="text-align: right">28.25</td>
+					<td style="text-align: right">25.26</td>
+					<td style="text-align: right">22.62</td>
+			</tr>
+			<tr>
+					<td>Periodic extension</td>
+					<td style="text-align: right">30.70</td>
+					<td style="text-align: right">27.71</td>
+					<td style="text-align: right">29.80</td>
+			</tr>
+			<tr>
+					<td><strong>Normalized convolution</strong></td>
+					<td style="text-align: right">38.88</td>
+					<td style="text-align: right">35.89</td>
+					<td style="text-align: right">37.01</td>
+			</tr>
+			<tr>
+					<td>Whole-sample reflection <a href="#references">[11]</a></td>
+					<td style="text-align: right">39.36</td>
+					<td style="text-align: right">36.37</td>
+					<td style="text-align: right">37.62</td>
+			</tr>
+			<tr>
+					<td>Half-sample reflection <a href="#references">[11]</a><a href="#references">[12]</a></td>
+					<td style="text-align: right">39.84</td>
+					<td style="text-align: right">36.85</td>
+					<td style="text-align: right">37.98</td>
+			</tr>
+			<tr>
+					<td>Replicate extension</td>
+					<td style="text-align: right"><strong>42.06</strong></td>
+					<td style="text-align: right"><strong>39.07</strong></td>
+					<td style="text-align: right"><strong>40.33</strong></td>
+			</tr>
+	</tbody>
+</table>
+<p>Normalized convolution beats zero padding, periodic extension, linear extrapolation, and partial convolution by a wide margin. Partial convolution rescales by the valid <em>sample count</em> rather than the valid <em>kernel mass</em>, which matches normalized convolution only for a box kernel. Normalized convolution is still not the winner. Reflection is about 0.5 to 1 dB better, and plain edge replication is about 3.2 dB better. The image-level paired 95% confidence intervals exclude zero in all three cases. A single linear least-squares boundary filter, learned per boundary position in the spirit of Innamorati et al. <a href="#references">[13]</a>, does better still: 47.02 dB, versus 46.09 for reflection and 45.22 for normalized convolution, in their $13\times13$ Gaussian setting.</p>
+<p><img src="./crop-oracle-errors.png" alt="Absolute error against the oracle for the competitive methods on one image, sigma 11. All error is confined to the border ring."></p>
+<p>There is a clean way to see why. Dividing by $h\ast M$ is algebraically identical to filling every missing sample, separately for each output pixel, with the kernel-weighted mean of the samples that exist. So normalized convolution <em>does</em> implicitly invent the missing data. It just invents the most conservative possible value: a single constant per output pixel, drawn from the whole visible part of the kernel. At a window corner, only about 27% of the kernel mass is real, and the other 73% is filled with that mean.</p>
+<p>Replication and reflection make a stronger, more local bet: the content just outside the image looks like the content just inside it. On natural images that bet usually pays off. Normalized convolution declines to make it, and on this test that costs between half a decibel and three.</p>
+<p>The size of the replicate lead comes down to distance. Natural images are strongly correlated over short distances, and how well a sample predicts another falls off with the gap between them. A missing sample $d$ pixels outside the edge is guessed from:</p>
+<ul>
+<li>the edge pixel, $d$ away, under replication;</li>
+<li>its mirror image, about $2d$ away, under reflection;</li>
+<li>a mean centred well inside the window, roughly $d+\sigma$ away, under normalized convolution.</li>
+</ul>
+<p>All the error sits in the border ring, so 3.2 dB simply means replication leaves about half the squared error of normalized convolution. Synthetic random fields with a natural-image-like $1/f^2$ power spectrum give the same ranking, with replication 2.2 dB ahead. Smoother fields widen the gap.</p>
+<h2 id="so-when-should-you-use-it">So when should you use it?</h2>
+<p>Use the two results together:</p>
+<ul>
+<li><strong>Use normalized convolution when the mask is the domain.</strong> Excluding a foreground from a background blur, ignoring dead sensor pixels, filtering on an irregular region of interest, or propagating sparse samples are all cases where you genuinely want an average over the valid samples only. It is the intended operator, and the FFT form computes it exactly and handles binary and soft masks with no special cases.</li>
+<li><strong>Prefer a continuation prior when the scene really continues.</strong> If the image is a crop of a larger world and you want the output to resemble what a larger capture would have produced, replicate or reflect, or learn the boundary filter. These methods estimate the missing scene, and normalized convolution does not try to.</li>
+</ul>
+<h3 id="and-when-is-the-fft-version-worth-it">And when is the FFT version worth it?</h3>
+<p>Here are single-thread float64 timings on a $2048\times2048$ image, from the paper:</p>
+<table>
+	<thead>
+			<tr>
+					<th>Method (ms)</th>
+					<th style="text-align: right">$\sigma=3$</th>
+					<th style="text-align: right">$\sigma=11$</th>
+					<th style="text-align: right">$\sigma=50$</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>Separable NC</td>
+					<td style="text-align: right">135</td>
+					<td style="text-align: right">303</td>
+					<td style="text-align: right">1723</td>
+			</tr>
+			<tr>
+					<td>Separable NC, cached denominator</td>
+					<td style="text-align: right">70</td>
+					<td style="text-align: right">155</td>
+					<td style="text-align: right">861</td>
+			</tr>
+			<tr>
+					<td>DIPlib NC (FIR)</td>
+					<td style="text-align: right">91</td>
+					<td style="text-align: right">159</td>
+					<td style="text-align: right">909</td>
+			</tr>
+			<tr>
+					<td>NC-FFT, cold</td>
+					<td style="text-align: right">798</td>
+					<td style="text-align: right">376</td>
+					<td style="text-align: right">734</td>
+			</tr>
+			<tr>
+					<td>NC-FFT, cached kernel and denominator</td>
+					<td style="text-align: right">318</td>
+					<td style="text-align: right">162</td>
+					<td style="text-align: right">306</td>
+			</tr>
+	</tbody>
+</table>
+<p>For small separable Gaussians, use separable filtering. The FFT version wins as the kernel grows, and by more for non-separable kernels, whose direct cost scales with the kernel&rsquo;s area.</p>
+<p>One detail in that table is worth a closer look. The FFT version is <em>slower</em> at $\sigma=3$ than at $\sigma=11$, even though FFT cost should hardly depend on the kernel. The cause is the padded size. $2048+2\cdot9=2066=2\times1033$, and 1033 is prime. The other padded sizes, $2114=2\cdot7\cdot151$ and $2348=4\cdot587$, are almost as unfriendly. In a quick single-thread NumPy test, a real FFT round trip at $2066^2$ took about 190 ms, versus about 52 ms after rounding up to $2160^2$ with <code>scipy.fft.next_fast_len</code>. Rounding $2114$ and $2348$ up to fast lengths gave similar 2.5–3.4× speedups. Because the output is cropped anyway, the extra padding costs nothing in accuracy. For colour images, the denominator depends only on the mask, so it is computed once and shared by all three channels. With these changes, the FFT version should overtake separable filtering at a considerably smaller $\sigma$ than the table suggests.</p>
+<h2 id="takeaways">Takeaways</h2>
+<ul>
+<li>Standard FFT filtering assumes periodicity. Zero padding removes the wrap-around but darkens borders.</li>
+<li>Convolving $I\cdot M$ and $M$, then dividing, computes normalized convolution exactly with FFTs, for any nonnegative finite kernel and any binary or soft mask. Padding by half the kernel support per side is enough.</li>
+<li>&ldquo;Exact&rdquo; refers to that operator. It does not make normalized convolution the best guess about unseen scene content. On natural-image crops, replication and reflection reproduce the true larger-image blur more accurately.</li>
+<li>Choose by the question you are asking: <em>average only what is valid</em> (normalized convolution) or <em>predict what was not captured</em> (a continuation prior).</li>
+</ul>
+<h2 id="references">References</h2>
+<ol>
+<li>J. W. Cooley and J. W. Tukey, &ldquo;An algorithm for the machine calculation of complex Fourier series,&rdquo; <em>Mathematics of Computation</em>, vol. 19, no. 90, pp. 297–301, 1965.</li>
+<li>P. Getreuer, &ldquo;Total variation deconvolution using split Bregman,&rdquo; <em>Image Processing On Line</em>, vol. 2, pp. 158–174, 2012.</li>
+<li>H. Knutsson and C.-F. Westin, &ldquo;Normalized and differential convolution: Methods for interpolation and filtering of incomplete and uncertain data,&rdquo; in <em>Proc. IEEE CVPR</em>, pp. 515–523, 1993.</li>
+<li>R. Achanta, N. Arvanitopoulos, and S. Süsstrunk, &ldquo;Extreme image completion,&rdquo; in <em>Proc. IEEE ICASSP</em>, pp. 1333–1337, 2017.</li>
+<li>S. Paris and F. Durand, &ldquo;A fast approximation of the bilateral filter using a signal processing approach,&rdquo; in <em>Proc. ECCV</em>, pp. 568–580, 2006.</li>
+<li>C. L. Luengo Hendriks <em>et al.</em>, &ldquo;DIPlib: A library for quantitative image analysis,&rdquo; version 3.6.1. <a href="https://diplib.org/">diplib.org</a></li>
+<li>D. Martin, C. Fowlkes, D. Tal, and J. Malik, &ldquo;A database of human segmented natural images and its application to evaluating segmentation algorithms and measuring ecological statistics,&rdquo; in <em>Proc. IEEE ICCV</em>, vol. 2, pp. 416–423, 2001.</li>
+<li>G. Liu, K. J. Shih, T.-C. Wang, F. A. Reda, K. Sapra, Z. Yu, A. Tao, and B. Catanzaro, &ldquo;Partial convolution based padding,&rdquo; arXiv:1811.11718, 2018. <a href="https://arxiv.org/abs/1811.11718">arxiv.org/abs/1811.11718</a></li>
+<li>L. R. Rabiner and B. Gold, <em>Theory and Application of Digital Signal Processing</em>. Prentice-Hall, 1975.</li>
+<li>V. K. Gupta and N. Ramani, &ldquo;A note on convolution and padding for two-dimensional data,&rdquo; <em>Geophysical Prospecting</em>, vol. 26, no. 1, pp. 214–217, 1978.</li>
+<li>S. A. Martucci, &ldquo;Symmetric convolution and the discrete sine and cosine transforms,&rdquo; <em>IEEE Transactions on Signal Processing</em>, vol. 42, no. 5, pp. 1038–1051, 1994.</li>
+<li>M. K. Ng, R. H. Chan, and W.-C. Tang, &ldquo;A fast algorithm for deblurring models with Neumann boundary conditions,&rdquo; <em>SIAM Journal on Scientific Computing</em>, vol. 21, no. 3, pp. 851–866, 1999.</li>
+<li>C. Innamorati, T. Ritschel, T. Weyrich, and N. J. Mitra, &ldquo;Learning on the edge: Explicit boundary handling in CNNs,&rdquo; in <em>Proc. BMVC</em>, 2018. <a href="https://arxiv.org/abs/1805.03106">arxiv.org/abs/1805.03106</a></li>
+</ol>
+<hr>
+<p><em>Based on Radhakrishna Achanta, &ldquo;FFT Realization of Normalized Convolution on Finite and Masked Domains&rdquo; (manuscript in preparation for ICASSP 2027). The fast-FFT-length measurements in the last section are a follow-up and are not reported in the paper.</em></p>
+
+</main>
+
+  <footer>
+  
+  
+  </footer>
+  </body>
+</html>
+

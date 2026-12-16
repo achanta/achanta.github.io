@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="en-us">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Differentiable Decision Trees and Gradient Boosting | My New Hugo Project</title>
+    <link rel="stylesheet" href="/css/style.css" />
+    <link rel="stylesheet" href="/css/fonts.css" />
+    <script>
+MathJax = {
+  tex: {
+    inlineMath: [['$', '$'], ['\\(', '\\)']],
+    displayMath: [['$$', '$$'], ['\\[', '\\]']]
+  }
+};
+</script>
+<script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+
+  </head>
+
+  <body>
+    <nav>
+    <ul class="menu">
+      
+    </ul>
+    <hr/>
+    </nav>
+
+<div class="article-meta">
+<h1><span class="title">Differentiable Decision Trees and Gradient Boosting</span></h1>
+
+<h2 class="date">2026/11/04</h2>
+</div>
+
+<main>
+<p>Decision trees and neural networks can share the same computation tools. A tree prediction can be written as routing weights multiplied by leaf values. Replacing hard routing decisions with smooth gates then lets us train the split parameters and leaf values by backpropagation.</p>
+<p>That opens several possibilities: train soft trees one at a time using gradient boosting, train an ensemble jointly, or combine the two procedures. Understanding the difference between these choices is essential to understanding what “differentiable gradient boosting” means.</p>
+<p>This article develops that connection from a four-leaf example to a working PyTorch model. It assumes familiarity with matrix multiplication, derivatives, and basic supervised learning.</p>
+<h2 id="1-a-tree-prediction-as-a-weighted-sum">1. A tree prediction as a weighted sum</h2>
+<p>For finite numeric values, a binary choice can be expressed algebraically. If $c\in{0,1}$, then</p>
+<p>$$
+\operatorname{choose}(c,a,b)=ca+(1-c)b.
+$$</p>
+<p>The expression selects $a$ when $c=1$ and $b$ when $c=0$. This is a useful way to express selection in array operations. If evaluating a branch has side effects or can produce an invalid value, evaluating both branches changes the behavior of an ordinary <code>if</code> statement.</p>
+<p>Now consider a binary tree of depth two. Throughout this article, a gate value of one means <strong>go left</strong>:</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>                  c1
+</span></span><span style="display:flex;"><span>                /    \
+</span></span><span style="display:flex;"><span>              c2      c3
+</span></span><span style="display:flex;"><span>             /  \    /  \
+</span></span><span style="display:flex;"><span>            v0  v1  v2  v3
+</span></span></code></pre></div><p>Each leaf has a path indicator:</p>
+<p>$$
+\begin{aligned}
+p_0 &amp;= c_1c_2, &amp; p_1 &amp;= c_1(1-c_2),\
+p_2 &amp;= (1-c_1)c_3, &amp; p_3 &amp;= (1-c_1)(1-c_3).
+\end{aligned}
+$$</p>
+<p>Exactly one indicator equals one. The tree prediction is therefore</p>
+<p>$$
+h(x)=\sum_{\ell=0}^{3}p_\ell(x)v_\ell.
+$$</p>
+<p>For example, consider the rule “if $x_0&gt;0.5$, choose between 10 and 20 using $x_1&gt;0.3$; otherwise, choose between 30 and 40 using $x_1&gt;0.7$.” The input $(0.8,0.1)$ gives $(c_1,c_2,c_3)=(1,0,0)$, so the path vector is $(0,1,0,0)$ and the prediction is 20.</p>
+<p>Here is the same calculation in executable PyTorch:</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-python" data-lang="python"><span style="display:flex;"><span><span style="color:#f92672">import</span> torch
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>x <span style="color:#f92672">=</span> torch<span style="color:#f92672">.</span>tensor([<span style="color:#ae81ff">0.8</span>, <span style="color:#ae81ff">0.1</span>])
+</span></span><span style="display:flex;"><span>c1 <span style="color:#f92672">=</span> (x[<span style="color:#ae81ff">0</span>] <span style="color:#f92672">&gt;</span> <span style="color:#ae81ff">0.5</span>)<span style="color:#f92672">.</span>float()
+</span></span><span style="display:flex;"><span>c2 <span style="color:#f92672">=</span> (x[<span style="color:#ae81ff">1</span>] <span style="color:#f92672">&gt;</span> <span style="color:#ae81ff">0.3</span>)<span style="color:#f92672">.</span>float()
+</span></span><span style="display:flex;"><span>c3 <span style="color:#f92672">=</span> (x[<span style="color:#ae81ff">1</span>] <span style="color:#f92672">&gt;</span> <span style="color:#ae81ff">0.7</span>)<span style="color:#f92672">.</span>float()
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>p <span style="color:#f92672">=</span> torch<span style="color:#f92672">.</span>stack([
+</span></span><span style="display:flex;"><span>    c1 <span style="color:#f92672">*</span> c2,
+</span></span><span style="display:flex;"><span>    c1 <span style="color:#f92672">*</span> (<span style="color:#ae81ff">1</span> <span style="color:#f92672">-</span> c2),
+</span></span><span style="display:flex;"><span>    (<span style="color:#ae81ff">1</span> <span style="color:#f92672">-</span> c1) <span style="color:#f92672">*</span> c3,
+</span></span><span style="display:flex;"><span>    (<span style="color:#ae81ff">1</span> <span style="color:#f92672">-</span> c1) <span style="color:#f92672">*</span> (<span style="color:#ae81ff">1</span> <span style="color:#f92672">-</span> c3),
+</span></span><span style="display:flex;"><span>])
+</span></span><span style="display:flex;"><span>values <span style="color:#f92672">=</span> torch<span style="color:#f92672">.</span>tensor([<span style="color:#ae81ff">10.0</span>, <span style="color:#ae81ff">20.0</span>, <span style="color:#ae81ff">30.0</span>, <span style="color:#ae81ff">40.0</span>])
+</span></span><span style="display:flex;"><span>prediction <span style="color:#f92672">=</span> p <span style="color:#f92672">@</span> values  <span style="color:#75715e"># tensor(20.)</span>
+</span></span></code></pre></div><p>For a batch of $N$ inputs, $K$ leaves, and $C$ output coordinates, stack the path vectors into $P\in\mathbb{R}^{N\times K}$ and the leaf values into $V\in\mathbb{R}^{K\times C}$:</p>
+<p>$$
+\widehat Y=PV\in\mathbb{R}^{N\times C}.
+$$</p>
+<p>This matrix multiplication performs the final leaf selection. Computing $P$ still requires comparisons and path operations. Writing the final prediction as a matrix multiplication does not make those comparisons differentiable.</p>
+<h2 id="2-replace-hard-decisions-with-soft-gates">2. Replace hard decisions with soft gates</h2>
+<p>A hard split such as $\mathbf{1}[x_k&gt;t]$ has zero derivative away from the threshold and is discontinuous at the threshold. Ordinary backpropagation therefore cannot use it to learn useful changes to $t$.</p>
+<p>A smooth alternative is</p>
+<p>$$
+s_j(x)=\sigma!\left(\frac{w_j^\top x+b_j}{\tau}\right),
+\qquad
+\sigma(z)=\frac{1}{1+e^{-z}},\qquad \tau&gt;0.
+$$</p>
+<p>At node $j$, send weight $s_j(x)$ to the left child and $1-s_j(x)$ to the right child. An axis aligned split uses a single input coordinate, such as $\sigma((x_k-t)/\tau)$. A general vector $w_j$ defines an oblique split using a linear combination of features.</p>
+<p>Soft routing does not require sampling a branch. We evaluate a deterministic weighted average of the leaf outputs. It can also be interpreted as the expected leaf value under the routing distribution.</p>
+<p>For the four-leaf tree, replace $c_1,c_2,c_3$ with $s_1,s_2,s_3$. If these gates are $(0.8,0.25,0.6)$, then</p>
+<p>$$
+p=(0.20,;0.60,;0.12,;0.08).
+$$</p>
+<p>Using leaf values $(10,20,30,40)$, the output is</p>
+<p>$$
+h(x)=0.20(10)+0.60(20)+0.12(30)+0.08(40)=20.8.
+$$</p>
+<p>The path weights are nonnegative and sum to one:</p>
+<p>$$
+\sum_\ell p_\ell
+=s_1\bigl(s_2+1-s_2\bigr)
++(1-s_1)\bigl(s_3+1-s_3\bigr)=1.
+$$</p>
+<p>The same property holds for a deeper tree because every node divides its incoming weight between two children. For scalar constant leaves, the output consequently lies between the smallest and largest leaf values. Signed sums of multiple trees need not satisfy that bound.</p>
+<p>Sigmoid routing is established work; see <a href="https://www.cs.cornell.edu/~oirsoy/softtree.html">İrsoy, Yıldız, and Alpaydın, <em>Soft Decision Trees</em> (2012)</a>.</p>
+<h3 id="what-the-gradients-mean">What the gradients mean</h3>
+<p>Write the two subtree predictions below the root as</p>
+<p>$$
+h_L=s_2v_0+(1-s_2)v_1,\qquad
+h_R=s_3v_2+(1-s_3)v_3.
+$$</p>
+<p>Then $h=s_1h_L+(1-s_1)h_R$, so, for scalar outputs,</p>
+<p>$$
+\frac{\partial h}{\partial v_\ell}=p_\ell,
+\qquad
+\frac{\partial h}{\partial w_1}
+=(h_L-h_R)\frac{s_1(1-s_1)}{\tau}x.
+$$</p>
+<p>A leaf receives a gradient in proportion to how much routing weight reaches it. The root receives a routing gradient in proportion to the difference between its subtree predictions. If both subtrees predict the same value, changing the root gate cannot change the output at that point.</p>
+<p>For a deeper node, the corresponding expression also includes the probability of reaching that node. Rarely visited subtrees can therefore receive very small gradients. Initializing every leaf to the same value also suppresses routing gradients initially; small, independent random leaf values avoid that exact symmetry.</p>
+<p>These derivatives describe the model output. Training multiplies them by the loss derivative $\partial\ell/\partial h$ through the chain rule.</p>
+<h3 id="temperature-and-topology">Temperature and topology</h3>
+<p>Reducing $\tau$ sharpens a gate. For a fixed nonzero logit $z$, $\sigma(z/\tau)$ approaches a hard decision as $\tau\to0^+$. At $z=0$, it remains $1/2$, so a hard implementation needs an explicit tie rule.</p>
+<p>Very small temperatures concentrate gradients near split boundaries and make saturated gates difficult to change. Increasing the size of $w_j$ can also sharpen a gate, so temperature alone does not determine routing sharpness. Input scaling and parameter regularization matter too.</p>
+<p>Backpropagation learns split parameters and leaf values within the chosen topology. In the fixed depth model below, it does not add nodes, remove nodes, or choose a new depth. Learning the topology requires an additional growth, pruning, or architecture selection procedure. The 2012 soft tree paper, for example, combines parameter learning with incremental growth.</p>
+<h2 id="3-computing-all-paths-in-a-batch">3. Computing all paths in a batch</h2>
+<p>For a complete binary tree of depth $d$, there are $J=2^d-1$ internal nodes and $K=2^d$ leaves. Given $X\in\mathbb{R}^{N\times D}$, all gate logits can be computed together:</p>
+<p>$$
+Z=(XW+\mathbf{1}b^\top)/\tau,
+\qquad
+W\in\mathbb{R}^{D\times J},\quad b\in\mathbb{R}^{J},
+\qquad S=\sigma(Z).
+$$</p>
+<p>For any leaf $\ell$, let $\mathcal A_\ell$ contain its ancestor nodes, and let $a_{j\ell}=1$ if its path turns left at node $j$, or zero if it turns right. Its routing weight is</p>
+<p>$$
+p_\ell(x)=\prod_{j\in\mathcal A_\ell}
+s_j(x)^{a_{j\ell}}\bigl(1-s_j(x)\bigr)^{1-a_{j\ell}}.
+$$</p>
+<p>The product includes only ancestors of that leaf. Decisions in other subtrees do not affect its weight.</p>
+<p>One matrix expression uses two fixed path masks $A,B\in{0,1}^{J\times K}$. Set $A_{j\ell}=1$ when node $j$ is a left-turn ancestor of leaf $\ell$, and $B_{j\ell}=1$ for a right-turn ancestor. Entries are zero for nodes outside that path. Then</p>
+<p>$$
+\log P=\operatorname{logsigmoid}(Z)A
++\operatorname{logsigmoid}(-Z)B,
+\qquad \widehat Y=\exp(\log P)V.
+$$</p>
+<p>Here, <code>logsigmoid</code> is a numerically stable implementation of $\log\sigma$, and the exponential is elementwise. This avoids explicitly taking the logarithm of a sigmoid that has rounded to zero. Extremely small path weights can still underflow when exponentiated.</p>
+<p>Dense path masks can perform substantial unnecessary work. The implementation below uses a simpler recurrence: start with weight one at the root, then expand every current weight $q$ into $(qs,q(1-s))$. Repeating this for each level produces the leaf weights in left-to-right order.</p>
+<h3 id="parallelism-has-a-cost">Parallelism has a cost</h3>
+<p>Ordinary hard traversal visits $d$ internal nodes per example. A dense soft tree evaluates all $J$ gates and all $K$ leaf weights. With dense oblique gates, gate computation costs approximately $O(NDJ)$; path propagation costs $O(NK)$; and leaf aggregation costs $O(NKC)$. Storing the routing matrix takes $O(NK)$ memory per tree, before additional training activations.</p>
+<p>For shallow trees and large batches, these operations may suit a GPU. The exponential growth in leaf count makes deep, fully evaluated soft trees expensive. Vectorized computation alone establishes neither a speed advantage over optimized hard trees nor simultaneous execution of every tree in a Python loop. Those claims require measurements on the intended workload.</p>
+<h2 id="4-what-makes-an-ensemble-gradient-boosting">4. What makes an ensemble gradient boosting?</h2>
+<p>Gradient boosting is a procedure for building an additive predictor. It can use different base learners, including hard trees, soft trees, and small neural networks.</p>
+<p>For training examples $(x_i,y_i)$, define the empirical loss</p>
+<p>$$
+\mathcal L(F)=\frac1N\sum_{i=1}^N\ell(y_i,F(x_i)).
+$$</p>
+<p>Start with a constant predictor</p>
+<p>$$
+F_0(x)=\arg\min_c\sum_i\ell(y_i,c).
+$$</p>
+<p>At stage $t$, compute the <strong>pseudo-residuals</strong>, the negative loss gradients with respect to the current predictions:</p>
+<p>$$
+r_i^{(t)}=-\left.
+\frac{\partial\ell(y_i,f)}{\partial f}
+\right|<em>{f=F</em>{t-1}(x_i)}.
+$$</p>
+<p>Fit a new learner $h_t$ to approximate those values. A basic first order procedure uses least squares against the pseudo-residuals, chooses a step size $\rho_t$, and updates</p>
+<p>$$
+\rho_t=\arg\min_\rho\sum_i
+\ell\bigl(y_i,F_{t-1}(x_i)+\rho h_t(x_i)\bigr),
+\qquad
+F_t(x)=F_{t-1}(x)+\nu\rho_t h_t(x),
+$$</p>
+<p>where $0&lt;\nu\le1$ is shrinkage. Earlier learners stay fixed during this basic stagewise procedure. This is the functional gradient perspective developed by <a href="https://www.cse.iitb.ac.in/~soumen/readings/papers/Friedman1999GreedyFuncApprox.pdf">Friedman in <em>A Gradient Boosting Machine</em></a>, published in 2001; the linked manuscript is a 1999 draft.</p>
+<p>The word “residual” needs care:</p>
+<table>
+	<thead>
+			<tr>
+					<th>Task and loss</th>
+					<th>Model output</th>
+					<th>Negative gradient</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>Regression, $\ell=\tfrac12(y-f)^2$</td>
+					<td>Real prediction $f$</td>
+					<td>$y-f$</td>
+			</tr>
+			<tr>
+					<td>Binary classification, logistic loss</td>
+					<td>Logit $f$, probability $p=\sigma(f)$</td>
+					<td>$y-p$, for $y\in{0,1}$</td>
+			</tr>
+	</tbody>
+</table>
+<p>For squared error, pseudo-residuals equal ordinary prediction residuals. For logistic loss, subtracting the current logit from the label gives the wrong target. The optimal initial constant is the mean target for squared error and the log odds of the positive class frequency for logistic loss, provided that frequency lies strictly between zero and one.</p>
+<p>Practical boosting packages may use second order information and optimize leaf updates directly. Their split searches can also be exact, approximate, or based on histograms; describing every conventional tree learner as using exhaustive search is inaccurate. See the <a href="https://xgboost.readthedocs.io/en/stable/treemethod.html">XGBoost tree method documentation</a>.</p>
+<h3 id="three-ways-to-train-soft-trees">Three ways to train soft trees</h3>
+<p><strong>Stagewise boosting with soft trees.</strong> Fit each new soft tree to the current pseudo-residuals using its own parameter optimizer, choose its coefficient, and freeze it before adding the next tree. The outer procedure is gradient boosting. The inner tree fitting uses backpropagation. These are two distinct uses of gradients.</p>
+<p>For squared error, the procedure is:</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>F = constant mean target
+</span></span><span style="display:flex;"><span>for each stage:
+</span></span><span style="display:flex;"><span>    r = y - F(X), treated as a fixed target
+</span></span><span style="display:flex;"><span>    initialize and fit a new soft tree h to (X, r)
+</span></span><span style="display:flex;"><span>    choose a step size rho using the original loss
+</span></span><span style="display:flex;"><span>    freeze h
+</span></span><span style="display:flex;"><span>    F = F + shrinkage * rho * h
+</span></span></code></pre></div><p>In an autograd implementation, detach the pseudo-residual targets and cached earlier predictions, or compute them without gradient tracking. Each learner also needs multiple optimization steps to fit its target. For other losses, replace <code>y - F(X)</code> with the appropriate negative gradient.</p>
+<p><strong>Joint ensemble training.</strong> Choose the number and depth of the trees in advance, then optimize</p>
+<p>$$
+F(x)=b_0+\sum_{t=1}^{T}\alpha_t h_t(x;\theta_t)
+$$</p>
+<p>with respect to all $\theta_t$, and optionally $b_0$ and $\alpha_t$, using the final loss. This is an additive differentiable tree ensemble. Its architecture alone does not establish a boosting procedure: there is no requirement to fit a new learner to pseudo-residuals at each stage.</p>
+<p>For a scalar output and one example, its parameter gradient is</p>
+<p>$$
+\frac{\partial\ell}{\partial\theta_t}
+=\frac{\partial\ell}{\partial F},
+\alpha_t\frac{\partial h_t}{\partial\theta_t}.
+$$</p>
+<p>All trees receive the current final loss signal. They have no inherent early-to-late ordering in the sum. Joint optimization can revise all components, but the objective is generally nonconvex. Gradient descent provides no general guarantee of a global optimum, a better training solution, or better generalization than stagewise boosting.</p>
+<p><strong>Boosting followed by joint fine-tuning.</strong> Build an initial ensemble stagewise, then unfreeze its trees and optimize the final loss jointly. A related corrective approach revisits earlier learners after each addition. <a href="https://arxiv.org/abs/2002.07971">GrowNet (Badirli et al., 2020)</a> uses neural base learners and a corrective step, providing a concrete precedent for combining stagewise construction with joint updates. It does not use the soft trees implemented here.</p>
+<table>
+	<thead>
+			<tr>
+					<th>Choice</th>
+					<th>Stagewise soft tree boosting</th>
+					<th>Joint soft tree ensemble</th>
+					<th>Boosting plus fine-tuning</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>Add trees one at a time</td>
+					<td>Yes</td>
+					<td>Usually fixed in advance</td>
+					<td>Yes, during initialization</td>
+			</tr>
+			<tr>
+					<td>Fit explicit pseudo-residual targets</td>
+					<td>Yes</td>
+					<td>No</td>
+					<td>During boosting</td>
+			</tr>
+			<tr>
+					<td>Update earlier trees</td>
+					<td>Frozen in basic procedure</td>
+					<td>Yes</td>
+					<td>During fine-tuning</td>
+			</tr>
+			<tr>
+					<td>Tree coefficients</td>
+					<td>Chosen by the boosting rule</td>
+					<td>Fixed or learned</td>
+					<td>Can be refined</td>
+			</tr>
+	</tbody>
+</table>
+<p>In every case, tree depth, ensemble size, regularization, and stopping criteria control capacity. Small base learners are a useful design choice for boosting, but “weak learner” does not impose a universal requirement that every learner be shallow. In functional boosting, the useful requirement is a learner that supplies a descent direction for the current loss; making a learner small does not by itself prevent overfitting.</p>
+<h2 id="5-a-working-pytorch-implementation">5. A working PyTorch implementation</h2>
+<p>The following model implements complete binary soft trees with oblique sigmoid gates and constant vector leaves. Nodes are stored in breadth-first order. It includes a jointly trained additive ensemble and a small regression demonstration. The demonstration illustrates optimization behavior; it is not a comparison against a boosting library.</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-python" data-lang="python"><span style="display:flex;"><span><span style="color:#f92672">import</span> copy
+</span></span><span style="display:flex;"><span><span style="color:#f92672">import</span> torch
+</span></span><span style="display:flex;"><span><span style="color:#f92672">from</span> torch <span style="color:#f92672">import</span> nn
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">class</span> <span style="color:#a6e22e">SoftDecisionTree</span>(nn<span style="color:#f92672">.</span>Module):
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">def</span> <span style="color:#a6e22e">__init__</span>(self, in_features, depth<span style="color:#f92672">=</span><span style="color:#ae81ff">2</span>, out_features<span style="color:#f92672">=</span><span style="color:#ae81ff">1</span>,
+</span></span><span style="display:flex;"><span>                 temperature<span style="color:#f92672">=</span><span style="color:#ae81ff">1.0</span>):
+</span></span><span style="display:flex;"><span>        super()<span style="color:#f92672">.</span><span style="color:#a6e22e">__init__</span>()
+</span></span><span style="display:flex;"><span>        <span style="color:#66d9ef">if</span> depth <span style="color:#f92672">&lt;</span> <span style="color:#ae81ff">1</span> <span style="color:#f92672">or</span> temperature <span style="color:#f92672">&lt;=</span> <span style="color:#ae81ff">0</span>:
+</span></span><span style="display:flex;"><span>            <span style="color:#66d9ef">raise</span> <span style="color:#a6e22e">ValueError</span>(<span style="color:#e6db74">&#34;depth must be &gt;= 1 and temperature &gt; 0&#34;</span>)
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>        self<span style="color:#f92672">.</span>depth <span style="color:#f92672">=</span> depth
+</span></span><span style="display:flex;"><span>        self<span style="color:#f92672">.</span>gates <span style="color:#f92672">=</span> nn<span style="color:#f92672">.</span>Linear(in_features, <span style="color:#ae81ff">2</span><span style="color:#f92672">**</span>depth <span style="color:#f92672">-</span> <span style="color:#ae81ff">1</span>)
+</span></span><span style="display:flex;"><span>        self<span style="color:#f92672">.</span>leaves <span style="color:#f92672">=</span> nn<span style="color:#f92672">.</span>Parameter(
+</span></span><span style="display:flex;"><span>            <span style="color:#ae81ff">0.1</span> <span style="color:#f92672">*</span> torch<span style="color:#f92672">.</span>randn(<span style="color:#ae81ff">2</span><span style="color:#f92672">**</span>depth, out_features)
+</span></span><span style="display:flex;"><span>        )
+</span></span><span style="display:flex;"><span>        self<span style="color:#f92672">.</span>register_buffer(
+</span></span><span style="display:flex;"><span>            <span style="color:#e6db74">&#34;temperature&#34;</span>, torch<span style="color:#f92672">.</span>tensor(float(temperature))
+</span></span><span style="display:flex;"><span>        )
+</span></span><span style="display:flex;"><span>        nn<span style="color:#f92672">.</span>init<span style="color:#f92672">.</span>normal_(self<span style="color:#f92672">.</span>gates<span style="color:#f92672">.</span>weight, mean<span style="color:#f92672">=</span><span style="color:#ae81ff">0.0</span>, std<span style="color:#f92672">=</span><span style="color:#ae81ff">0.1</span>)
+</span></span><span style="display:flex;"><span>        nn<span style="color:#f92672">.</span>init<span style="color:#f92672">.</span>zeros_(self<span style="color:#f92672">.</span>gates<span style="color:#f92672">.</span>bias)
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">def</span> <span style="color:#a6e22e">path_probabilities</span>(self, x):
+</span></span><span style="display:flex;"><span>        <span style="color:#75715e"># x: [batch, in_features]</span>
+</span></span><span style="display:flex;"><span>        s <span style="color:#f92672">=</span> torch<span style="color:#f92672">.</span>sigmoid(self<span style="color:#f92672">.</span>gates(x) <span style="color:#f92672">/</span> self<span style="color:#f92672">.</span>temperature)
+</span></span><span style="display:flex;"><span>        p <span style="color:#f92672">=</span> x<span style="color:#f92672">.</span>new_ones((x<span style="color:#f92672">.</span>shape[<span style="color:#ae81ff">0</span>], <span style="color:#ae81ff">1</span>))
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>        <span style="color:#66d9ef">for</span> level <span style="color:#f92672">in</span> range(self<span style="color:#f92672">.</span>depth):
+</span></span><span style="display:flex;"><span>            start <span style="color:#f92672">=</span> <span style="color:#ae81ff">2</span><span style="color:#f92672">**</span>level <span style="color:#f92672">-</span> <span style="color:#ae81ff">1</span>
+</span></span><span style="display:flex;"><span>            stop <span style="color:#f92672">=</span> <span style="color:#ae81ff">2</span><span style="color:#f92672">**</span>(level <span style="color:#f92672">+</span> <span style="color:#ae81ff">1</span>) <span style="color:#f92672">-</span> <span style="color:#ae81ff">1</span>
+</span></span><span style="display:flex;"><span>            gates_at_level <span style="color:#f92672">=</span> s[:, start:stop]
+</span></span><span style="display:flex;"><span>            <span style="color:#75715e"># Every parent expands into its left and right child.</span>
+</span></span><span style="display:flex;"><span>            p <span style="color:#f92672">=</span> torch<span style="color:#f92672">.</span>stack(
+</span></span><span style="display:flex;"><span>                (p <span style="color:#f92672">*</span> gates_at_level, p <span style="color:#f92672">*</span> (<span style="color:#ae81ff">1</span> <span style="color:#f92672">-</span> gates_at_level)),
+</span></span><span style="display:flex;"><span>                dim<span style="color:#f92672">=-</span><span style="color:#ae81ff">1</span>,
+</span></span><span style="display:flex;"><span>            )<span style="color:#f92672">.</span>flatten(start_dim<span style="color:#f92672">=</span><span style="color:#ae81ff">1</span>)
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>        <span style="color:#66d9ef">return</span> p  <span style="color:#75715e"># [batch, 2**depth]</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">def</span> <span style="color:#a6e22e">forward</span>(self, x):
+</span></span><span style="display:flex;"><span>        <span style="color:#66d9ef">return</span> self<span style="color:#f92672">.</span>path_probabilities(x) <span style="color:#f92672">@</span> self<span style="color:#f92672">.</span>leaves
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">class</span> <span style="color:#a6e22e">SoftTreeEnsemble</span>(nn<span style="color:#f92672">.</span>Module):
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">def</span> <span style="color:#a6e22e">__init__</span>(self, in_features, num_trees<span style="color:#f92672">=</span><span style="color:#ae81ff">8</span>, depth<span style="color:#f92672">=</span><span style="color:#ae81ff">2</span>,
+</span></span><span style="display:flex;"><span>                 out_features<span style="color:#f92672">=</span><span style="color:#ae81ff">1</span>, temperature<span style="color:#f92672">=</span><span style="color:#ae81ff">1.0</span>):
+</span></span><span style="display:flex;"><span>        super()<span style="color:#f92672">.</span><span style="color:#a6e22e">__init__</span>()
+</span></span><span style="display:flex;"><span>        <span style="color:#66d9ef">if</span> num_trees <span style="color:#f92672">&lt;</span> <span style="color:#ae81ff">1</span>:
+</span></span><span style="display:flex;"><span>            <span style="color:#66d9ef">raise</span> <span style="color:#a6e22e">ValueError</span>(<span style="color:#e6db74">&#34;num_trees must be &gt;= 1&#34;</span>)
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>        self<span style="color:#f92672">.</span>trees <span style="color:#f92672">=</span> nn<span style="color:#f92672">.</span>ModuleList([
+</span></span><span style="display:flex;"><span>            SoftDecisionTree(
+</span></span><span style="display:flex;"><span>                in_features, depth, out_features, temperature
+</span></span><span style="display:flex;"><span>            )
+</span></span><span style="display:flex;"><span>            <span style="color:#66d9ef">for</span> _ <span style="color:#f92672">in</span> range(num_trees)
+</span></span><span style="display:flex;"><span>        ])
+</span></span><span style="display:flex;"><span>        self<span style="color:#f92672">.</span>base <span style="color:#f92672">=</span> nn<span style="color:#f92672">.</span>Parameter(torch<span style="color:#f92672">.</span>zeros(out_features))
+</span></span><span style="display:flex;"><span>        self<span style="color:#f92672">.</span>coefficients <span style="color:#f92672">=</span> nn<span style="color:#f92672">.</span>Parameter(
+</span></span><span style="display:flex;"><span>            torch<span style="color:#f92672">.</span>full((num_trees,), <span style="color:#ae81ff">0.1</span>)
+</span></span><span style="display:flex;"><span>        )
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">def</span> <span style="color:#a6e22e">forward</span>(self, x):
+</span></span><span style="display:flex;"><span>        predictions <span style="color:#f92672">=</span> torch<span style="color:#f92672">.</span>stack(
+</span></span><span style="display:flex;"><span>            [tree(x) <span style="color:#66d9ef">for</span> tree <span style="color:#f92672">in</span> self<span style="color:#f92672">.</span>trees], dim<span style="color:#f92672">=</span><span style="color:#ae81ff">1</span>
+</span></span><span style="display:flex;"><span>        )  <span style="color:#75715e"># [batch, num_trees, out_features]</span>
+</span></span><span style="display:flex;"><span>        weights <span style="color:#f92672">=</span> self<span style="color:#f92672">.</span>coefficients[<span style="color:#66d9ef">None</span>, :, <span style="color:#66d9ef">None</span>]
+</span></span><span style="display:flex;"><span>        <span style="color:#66d9ef">return</span> self<span style="color:#f92672">.</span>base <span style="color:#f92672">+</span> (predictions <span style="color:#f92672">*</span> weights)<span style="color:#f92672">.</span>sum(dim<span style="color:#f92672">=</span><span style="color:#ae81ff">1</span>)
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>torch<span style="color:#f92672">.</span>manual_seed(<span style="color:#ae81ff">7</span>)
+</span></span><span style="display:flex;"><span>raw_x <span style="color:#f92672">=</span> torch<span style="color:#f92672">.</span>randn(<span style="color:#ae81ff">384</span>, <span style="color:#ae81ff">2</span>)
+</span></span><span style="display:flex;"><span>y <span style="color:#f92672">=</span> (torch<span style="color:#f92672">.</span>sin(raw_x[:, :<span style="color:#ae81ff">1</span>]) <span style="color:#f92672">+</span> <span style="color:#ae81ff">0.5</span> <span style="color:#f92672">*</span> raw_x[:, <span style="color:#ae81ff">1</span>:<span style="color:#ae81ff">2</span>])
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># Fit preprocessing statistics using the training subset only.</span>
+</span></span><span style="display:flex;"><span>mean <span style="color:#f92672">=</span> raw_x[:<span style="color:#ae81ff">256</span>]<span style="color:#f92672">.</span>mean(dim<span style="color:#f92672">=</span><span style="color:#ae81ff">0</span>, keepdim<span style="color:#f92672">=</span><span style="color:#66d9ef">True</span>)
+</span></span><span style="display:flex;"><span>std <span style="color:#f92672">=</span> raw_x[:<span style="color:#ae81ff">256</span>]<span style="color:#f92672">.</span>std(dim<span style="color:#f92672">=</span><span style="color:#ae81ff">0</span>, keepdim<span style="color:#f92672">=</span><span style="color:#66d9ef">True</span>)<span style="color:#f92672">.</span>clamp_min(<span style="color:#ae81ff">1e-6</span>)
+</span></span><span style="display:flex;"><span>x <span style="color:#f92672">=</span> (raw_x <span style="color:#f92672">-</span> mean) <span style="color:#f92672">/</span> std
+</span></span><span style="display:flex;"><span>x_train, y_train <span style="color:#f92672">=</span> x[:<span style="color:#ae81ff">256</span>], y[:<span style="color:#ae81ff">256</span>]
+</span></span><span style="display:flex;"><span>x_valid, y_valid <span style="color:#f92672">=</span> x[<span style="color:#ae81ff">256</span>:], y[<span style="color:#ae81ff">256</span>:]
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>model <span style="color:#f92672">=</span> SoftTreeEnsemble(in_features<span style="color:#f92672">=</span><span style="color:#ae81ff">2</span>, num_trees<span style="color:#f92672">=</span><span style="color:#ae81ff">8</span>, depth<span style="color:#f92672">=</span><span style="color:#ae81ff">2</span>)
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">with</span> torch<span style="color:#f92672">.</span>no_grad():
+</span></span><span style="display:flex;"><span>    model<span style="color:#f92672">.</span>base<span style="color:#f92672">.</span>copy_(y_train<span style="color:#f92672">.</span>mean(dim<span style="color:#f92672">=</span><span style="color:#ae81ff">0</span>))
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>optimizer <span style="color:#f92672">=</span> torch<span style="color:#f92672">.</span>optim<span style="color:#f92672">.</span>Adam(
+</span></span><span style="display:flex;"><span>    model<span style="color:#f92672">.</span>parameters(), lr<span style="color:#f92672">=</span><span style="color:#ae81ff">1e-2</span>, weight_decay<span style="color:#f92672">=</span><span style="color:#ae81ff">1e-4</span>
+</span></span><span style="display:flex;"><span>)
+</span></span><span style="display:flex;"><span>criterion <span style="color:#f92672">=</span> nn<span style="color:#f92672">.</span>MSELoss()
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>model<span style="color:#f92672">.</span>eval()
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">with</span> torch<span style="color:#f92672">.</span>no_grad():
+</span></span><span style="display:flex;"><span>    initial_valid_loss <span style="color:#f92672">=</span> criterion(model(x_valid), y_valid)<span style="color:#f92672">.</span>item()
+</span></span><span style="display:flex;"><span>best_valid_loss <span style="color:#f92672">=</span> initial_valid_loss
+</span></span><span style="display:flex;"><span>best_state <span style="color:#f92672">=</span> copy<span style="color:#f92672">.</span>deepcopy(model<span style="color:#f92672">.</span>state_dict())
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">for</span> _ <span style="color:#f92672">in</span> range(<span style="color:#ae81ff">200</span>):
+</span></span><span style="display:flex;"><span>    model<span style="color:#f92672">.</span>train()
+</span></span><span style="display:flex;"><span>    optimizer<span style="color:#f92672">.</span>zero_grad(set_to_none<span style="color:#f92672">=</span><span style="color:#66d9ef">True</span>)
+</span></span><span style="display:flex;"><span>    loss <span style="color:#f92672">=</span> criterion(model(x_train), y_train)
+</span></span><span style="display:flex;"><span>    loss<span style="color:#f92672">.</span>backward()
+</span></span><span style="display:flex;"><span>    optimizer<span style="color:#f92672">.</span>step()
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>    model<span style="color:#f92672">.</span>eval()
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">with</span> torch<span style="color:#f92672">.</span>no_grad():
+</span></span><span style="display:flex;"><span>        valid_loss <span style="color:#f92672">=</span> criterion(model(x_valid), y_valid)<span style="color:#f92672">.</span>item()
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">if</span> valid_loss <span style="color:#f92672">&lt;</span> best_valid_loss:
+</span></span><span style="display:flex;"><span>        best_valid_loss <span style="color:#f92672">=</span> valid_loss
+</span></span><span style="display:flex;"><span>        best_state <span style="color:#f92672">=</span> copy<span style="color:#f92672">.</span>deepcopy(model<span style="color:#f92672">.</span>state_dict())
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>model<span style="color:#f92672">.</span>load_state_dict(best_state)
+</span></span><span style="display:flex;"><span>model<span style="color:#f92672">.</span>eval()
+</span></span><span style="display:flex;"><span>print(<span style="color:#e6db74">f</span><span style="color:#e6db74">&#34;Validation MSE: </span><span style="color:#e6db74">{</span>initial_valid_loss<span style="color:#e6db74">:</span><span style="color:#e6db74">.4f</span><span style="color:#e6db74">}</span><span style="color:#e6db74"> -&gt; </span><span style="color:#e6db74">{</span>best_valid_loss<span style="color:#e6db74">:</span><span style="color:#e6db74">.4f</span><span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span>)
+</span></span></code></pre></div><p>Both classes inherit from <code>nn.Module</code>, and the ensemble stores its trees in <code>nn.ModuleList</code>. This registers the submodules so that <code>model.parameters()</code>, device moves, and serialization include them. A plain Python list does not provide that registration. See the <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.ModuleList.html">PyTorch <code>ModuleList</code> documentation</a>.</p>
+<p>The optimizer learning rate, <code>lr=1e-2</code>, controls parameter update sizes. The learned <code>coefficients</code> control contributions to the prediction. They have different roles. These coefficients are unconstrained and may become negative; a positive parameterization such as <code>softplus</code> is an optional modeling choice.</p>
+<p>With unrestricted leaf values, a coefficient&rsquo;s scale can be absorbed into those leaf values. Learned coefficients therefore do not provide an identifiable measure of tree importance or “trust.” Fixing them is also valid, and constraints or regularization change how this scaling freedom is handled.</p>
+<p>The recurrence computes every gate and leaf weight. The Python list comprehension invokes the trees in sequence; further vectorization across the tree dimension is a separate implementation task. The code favors clarity and shallow trees.</p>
+<h3 id="classification-needs-an-explicit-output-convention">Classification needs an explicit output convention</h3>
+<p>For binary classification, use one output per example and interpret the final ensemble output as a logit. Train with <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.BCEWithLogitsLoss.html"><code>nn.BCEWithLogitsLoss</code></a>, with targets of matching shape and floating values zero or one. Apply sigmoid when probabilities are needed at inference.</p>
+<p>For multiclass classification, set <code>out_features</code> to the number of classes and train the final logits with <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html"><code>nn.CrossEntropyLoss</code></a>. With integer class targets, predictions have shape <code>[batch, classes]</code> and targets have shape <code>[batch]</code>. Apply softmax at inference to obtain probabilities.</p>
+<p>Another possible tree classifier stores a class probability distribution at each leaf and mixes those distributions with the path weights. That defines a different model:</p>
+<p>$$
+\operatorname{softmax}!\left(\sum_\ell p_\ell v_\ell\right)
+\ne
+\sum_\ell p_\ell\operatorname{softmax}(v_\ell)
+\quad\text{in general}.
+$$</p>
+<p>Decide whether leaves represent logits or probability distributions before choosing the aggregation rule and loss. The implementation above uses real outputs that can serve as logits.</p>
+<h2 id="6-categorical-inputs-and-practical-training">6. Categorical inputs and practical training</h2>
+<p>Categorical features can be converted to learned embeddings and concatenated with numeric inputs. A smaller alternative is a separate category score for each categorical gate:</p>
+<p>$$
+s_j(c)=\sigma(a_{j,c}/\tau).
+$$</p>
+<p>This learns a soft membership rule over categories. The input category identifier remains discrete, while gradients update the selected embedding or category score. Integer category codes should not be treated as ordered measurements unless that ordering has meaning.</p>
+<p>Whichever representation you choose, define unknown and missing category handling. A reserved identifier can support those cases, but it needs relevant training examples to acquire useful behavior. The minimal implementation also needs finite numeric inputs: missing numeric values require preprocessing or a missing value mechanism.</p>
+<p>Several training choices deserve attention:</p>
+<ul>
+<li><strong>Scale numeric features.</strong> Gates depend on linear logits, so feature scale affects saturation and optimization. Fit preprocessing on training data only.</li>
+<li><strong>Keep the initial trees shallow.</strong> Depth increases both capacity and the cost of evaluating all paths. More trees and deeper trees need separate tuning.</li>
+<li><strong>Monitor routing usage.</strong> A subtree receiving almost no weight gets little learning signal. Routing regularizers can encourage use of more leaves, but forced balance can be inappropriate for naturally uneven data.</li>
+<li><strong>Treat temperature changes as a modeling choice.</strong> Gradual annealing can sharpen routing, but it is not guaranteed to improve accuracy or optimization. Replacing soft routing with hard traversal changes predictions and needs separate evaluation.</li>
+<li><strong>Use validation to choose stopping and regularization.</strong> Weight decay, limits on depth and ensemble size, and optional tree dropout control different aspects of the model. A test set should remain untouched during selection.</li>
+</ul>
+<p>To compare this approach with conventional boosting, report accuracy or the task&rsquo;s loss alongside training time, inference latency, batch size, memory use, hardware, and variation across random seeds. A toy regression demonstration establishes none of those comparative results.</p>
+<h2 id="7-connections-to-attention-mixtures-of-experts-and-resnets">7. Connections to attention, mixtures of experts, and ResNets</h2>
+<h3 id="attention-shares-the-weighted-retrieval-pattern">Attention shares the weighted retrieval pattern</h3>
+<p>Scaled dot product attention computes</p>
+<p>$$
+\operatorname{Attention}(Q,K,V)
+=\operatorname{softmax}_{\mathrm{row}}!\left(
+\frac{QK^\top}{\sqrt{d_k}}+M\right)V,
+$$</p>
+<p>where $Q$ and $K$ have matching key dimension $d_k$, $V$ contains value vectors, and an optional fixed mask $M$ excludes disallowed positions. This is the mechanism described by <a href="https://arxiv.org/abs/1706.03762">Vaswani et al., <em>Attention Is All You Need</em> (2017)</a>.</p>
+<p>A soft tree&rsquo;s $PV$ and attention&rsquo;s weighted value retrieval have a useful common pattern: compute normalized weights, then combine values. Their routing rules and representations differ. A tree factors routing through a hierarchy, and its constant leaves are learned parameters. In self-attention, keys and values are computed from the current sequence, and routing depends on query-key similarities. This relationship explains a shared operation without identifying a transformer with a decision tree.</p>
+<h3 id="a-soft-tree-is-also-a-hierarchical-mixture">A soft tree is also a hierarchical mixture</h3>
+<p>A mixture of experts computes $\sum_\ell p_\ell(x)f_\ell(x)$. A soft tree supplies a hierarchical gate for those weights. Constant leaves are particularly simple experts; replacing them with functions of $x$ gives more expressive leaf experts, provided those functions support the desired gradients.</p>
+<p>Dense mixtures evaluate all experts. Sparse mixtures activate only a subset, as in <a href="https://arxiv.org/abs/1701.06538">Shazeer et al., <em>The Sparsely-Gated Mixture-of-Experts Layer</em> (2017)</a>. The fully evaluated sigmoid tree here belongs to the dense case. A position&rsquo;s value vector in attention is not generally a separately parameterized expert network, so the attention connection should remain an analogy.</p>
+<h3 id="residual-addition-does-not-specify-the-same-dependency-graph">Residual addition does not specify the same dependency graph</h3>
+<p>A residual network block updates a hidden representation:</p>
+<p>$$
+z_{t+1}=z_t+f_t(z_t).
+$$</p>
+<p>Later blocks consume earlier representations, as in <a href="https://openaccess.thecvf.com/content_cvpr_2016/html/He_Deep_Residual_Learning_CVPR_2016_paper.html">He et al., <em>Deep Residual Learning for Image Recognition</em> (2016)</a>.</p>
+<p>An additive tree ensemble instead computes</p>
+<p>$$
+F_T(x)=b_0+\sum_t\alpha_t h_t(x).
+$$</p>
+<p>In this model every tree consumes the same original features. Addition connects their predictions, while the learners do not form a sequence of transformed feature representations. Stagewise fitting introduces a dependency between training stages, but prediction from the completed ensemble can evaluate its trees independently.</p>
+<p>A network with blocks $z_{t+1}=z_t+\operatorname{SoftTree}_t(z_t)$ would be a residual network built from trees, assuming matching dimensions. It is a different architecture from the ensemble implemented above.</p>
+<h2 id="8-where-this-fits-in-prior-work">8. Where this fits in prior work</h2>
+<p>The ideas here belong to an established family of differentiable trees and neural ensembles. The following papers are useful starting points, rather than an exhaustive history or a claim that any one paper introduced every aspect:</p>
+<table>
+	<thead>
+			<tr>
+					<th>Work</th>
+					<th>Date</th>
+					<th>Connection</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td><a href="https://www.cs.cornell.edu/~oirsoy/softtree.html"><em>Soft Decision Trees</em>, İrsoy, Yıldız, and Alpaydın</a></td>
+					<td>ICPR 2012</td>
+					<td>Sigmoid routing, gradient based parameter learning, and incremental growth.</td>
+			</tr>
+			<tr>
+					<td><a href="https://openaccess.thecvf.com/content_iccv_2015/html/Kontschieder_Deep_Neural_Decision_ICCV_2015_paper.html"><em>Deep Neural Decision Forests</em>, Kontschieder et al.</a></td>
+					<td>ICCV 2015</td>
+					<td>Differentiable probabilistic trees coupled to learned neural representations.</td>
+			</tr>
+			<tr>
+					<td><a href="https://arxiv.org/abs/1711.09784"><em>Distilling a Neural Network Into a Soft Decision Tree</em>, Frosst and Hinton</a></td>
+					<td>2017 preprint</td>
+					<td>Training soft trees to explain predictions from a neural teacher.</td>
+			</tr>
+			<tr>
+					<td><a href="https://arxiv.org/abs/1806.06988"><em>Deep Neural Decision Trees</em>, Yang, Garcia Morillo, and Hospedales</a></td>
+					<td>ICML interpretability workshop 2018</td>
+					<td>A neural formulation of decision trees trained through differentiable operations.</td>
+			</tr>
+			<tr>
+					<td><a href="https://openreview.net/forum?id=r1eiu2VtwH"><em>Neural Oblivious Decision Ensembles</em>, Popov, Morozov, and Babenko</a></td>
+					<td>2019 preprint; ICLR 2020</td>
+					<td>Differentiable oblivious trees, sparse feature selection, and stacked tree layers.</td>
+			</tr>
+			<tr>
+					<td><a href="https://arxiv.org/abs/1908.07442"><em>TabNet</em>, Arık and Pfister</a></td>
+					<td>2019 preprint; AAAI 2021</td>
+					<td>Sequential attention over input features; related tabular modeling rather than a soft tree boosting method.</td>
+			</tr>
+			<tr>
+					<td><a href="https://arxiv.org/abs/2002.07971"><em>Gradient Boosting Neural Networks: GrowNet</em>, Badirli et al.</a></td>
+					<td>2020 preprint</td>
+					<td>Neural base learners, stagewise additions, and corrective optimization.</td>
+			</tr>
+	</tbody>
+</table>
+<p>An oblivious tree shares its split rule across all nodes at a given depth. That restriction distinguishes NODE&rsquo;s building blocks from the independent node gates in this article. NODE also uses sparse transformations rather than simply replacing each split with an independent sigmoid; see its <a href="https://arxiv.org/html/1909.06312v2">model description</a>.</p>
+<p>The central design decision is how to train the ensemble. Smooth routing makes gradients available through a tree. Stagewise construction uses those trees in gradient boosting. Joint training uses them as components of a neural model. Combining the procedures is possible, and its value must be established for the data and computation budget at hand.</p>
+
+</main>
+
+  <footer>
+  
+  
+  </footer>
+  </body>
+</html>
+

@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en-us">
+  <head><script src="/livereload.js?mindelay=10&amp;v=2&amp;port=1313&amp;path=livereload" data-no-instant defer></script>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Real-Time Video Denoising with a Recursive Bilateral Filter | My New Hugo Project</title>
+    <link rel="stylesheet" href="/css/style.css" />
+    <link rel="stylesheet" href="/css/fonts.css" />
+    <script>
+MathJax = {
+  tex: {
+    inlineMath: [['$', '$'], ['\\(', '\\)']],
+    displayMath: [['$$', '$$'], ['\\[', '\\]']]
+  }
+};
+</script>
+<script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+
+  </head>
+
+  <body>
+    <nav>
+    <ul class="menu">
+      
+    </ul>
+    <hr/>
+    </nav>
+
+<div class="article-meta">
+<h1><span class="title">Real-Time Video Denoising with a Recursive Bilateral Filter</span></h1>
+
+<h2 class="date">2026/01/20</h2>
+</div>
+
+<main>
+<p>Video noise costs bits and makes footage less pleasant to watch. A denoiser can help, but the strongest methods often need motion estimation, large patch searches, or a GPU pipeline that is awkward for a live stream. This article looks at a lighter option: a recursive bilateral filter that can be implemented as a small number of linear-time passes.</p>
+<p>The approach described here is designed for speed and predictable behavior. Its main trade-off is equally simple: it uses intensity similarity as a lightweight cue for edges and motion, rather than explicitly estimating where objects move.</p>
+<h2 id="the-bilateral-idea">The bilateral idea</h2>
+<p>A bilateral filter averages nearby samples, but gives each sample two kinds of weight:</p>
+<ul>
+<li><strong>Spatial weight:</strong> closer pixels count more.</li>
+<li><strong>Range weight:</strong> pixels with similar intensity count more.</li>
+</ul>
+<p>For an image value at location $p$, the standard form is</p>
+<p>$$
+y_p = \frac{\sum_{q\in N(p)} G_{\sigma_s}(\lVert p-q\rVert),G_{\sigma_r}(|x_p-x_q|),x_q}{\sum_{q\in N(p)} G_{\sigma_s}(\lVert p-q\rVert),G_{\sigma_r}(|x_p-x_q|)},
+$$</p>
+<p>where $G_\sigma(z)=\exp(-z^2/(2\sigma^2))$. Spatial proximity smooths a region; the range term reduces the influence of samples across a strong intensity edge. A direct two-dimensional implementation checks every neighbor in a window, so its cost grows with the area of that window.</p>
+<h2 id="replace-the-window-with-a-recurrence">Replace the window with a recurrence</h2>
+<p>Yang&rsquo;s recursive bilateral filter (RBF) has an exactness result for a particular 1D bilateral filter: its range weight between two positions is defined as the product of adjacent-pixel range weights along the scanline, and its spatial kernel is the impulse response of the chosen recursive filter. This is not generally the same range kernel as the conventional bilateral filter, which compares the endpoint intensities directly. Yang extends the construction to 2D by applying the 1D filter horizontally and vertically in sequence. That gives a 2D recursive bilateral filter with path-dependent weights; it is exact for that sequential construction, but not generally identical to a conventional 2D bilateral filter over a two-dimensional neighborhood. The pass order determines the path. <a href="https://projet.liris.cnrs.fr/imagine/pub/proceedings/ECCV-2012/papers/7572/75720399.pdf">Yang, “Recursive Bilateral Filtering” (ECCV 2012)</a> gives the 1D result and its 2D extension. The exactness claim applies to Yang&rsquo;s specified recursive filter and kernels. It does not, by itself, prove that the simplified blend below is exactly equivalent to the conventional bilateral filter; the video-denoising document omits the spatial factor and does not derive the simplified update from Yang’s specified recursive construction.</p>
+<p>The video-denoising document uses a simplified first-order update. Including the spatial sigma would contribute a spatial weight factor, $\exp(-\sqrt{2}/\sigma_s)$, to the recursive weight; the document omits this factor as a constant. The simplified update therefore uses only the exponential range weight:</p>
+<p>$$
+y_n = x_n + w_n(y_{n-1}-x_n), \qquad
+w_n = \exp!\left(-\frac{|x_n-x_{n-1}|}{\sigma_r}\right).
+$$</p>
+<p>Here $x_n$ is the current input, $y_{n-1}$ is the previous filtered value, and $\sigma_r$ controls how readily values propagate along the scan. Similar adjacent values produce a weight near one and blend strongly. A large difference produces a small weight, so the current value dominates and the transition stays sharper. The document later lists a spatial sigma setting even though this simplified update omits its spatial factor.</p>
+<p>A scan in only one direction is asymmetric: the output depends on which end of the line came first. A reverse scan provides the complementary context. The video pipeline applies the same simplified RBF along x and y, using forward and backward passes for each direction. These sequential passes are linear in the number of pixels and approximate a conventional 2D bilateral filter; the resulting RBF is defined by its pass order and path-dependent weights.</p>
+<h2 id="add-time-with-a-causal-pass">Add time with a causal pass</h2>
+<p>Apply the same simplified recurrence along time, with the previous filtered frame value as the recursive state:</p>
+<p>$$
+y_t = x_t + w_t(y_{t-1}-x_t), \qquad
+w_t = \exp!\left(-\frac{|x_t-x_{t-1}|}{\sigma_t}\right).
+$$</p>
+<p>The range weight naturally limits blending when the current input differs substantially from the previous frame input. This can reduce flicker without optical flow or block matching. It is an implicit motion cue, though: a change in intensity is not a motion estimate, and fast or complicated motion can still leave trails or reduce detail.</p>
+<p>In short, the described pipeline applies the simplified RBF along x, along y, and along time: bidirectional passes for each spatial direction, followed by a causal temporal pass that blends with previously filtered values. The paper recommends processing luminance (Y) in YUV video first, with spatial and temporal scales of 3 and 5 as starting values. The FPS figures cited here are based on tests run on a Mac M4 machine; the document reports up to 1,200 frames per second for temporal-only Y-channel filtering at 720p.</p>
+<h2 id="a-compact-lookup-table">A compact lookup table</h2>
+<p>The update can be rearranged around the difference between two values:</p>
+<p>$$
+\Delta e^{- |\Delta|/\sigma}, \qquad \Delta = a-b.
+$$</p>
+<p>This is the response plotted below. It is zero at $\Delta=0$, reaches its positive peak at $\Delta=\sigma$, and then decays. The curve is odd, so negative differences produce the mirrored negative response. The peak follows from differentiating $\Delta e^{-\Delta/\sigma}$ for $\Delta\ge 0$.</p>
+<p><img src="./rbf-lut-response.png" alt="Lookup-table response for range scales sigma 1 through 9. The plotted function is delta times exp of negative absolute delta divided by sigma."></p>
+<p>Because pixel differences occupy a bounded range, the response can be precomputed. A lookup table avoids repeated exponentials; the paper also notes that table access can cost more than recomputing values when the table is large. Its proposed improvement cuts off the response beyond the selected scale, which both limits table size and makes edge preservation more decisive. The UINT8 and INT16 implementations then trade compact storage and speed against numerical precision.</p>
+<h2 id="what-the-method-buysand-what-it-leaves-open">What the method buys—and what it leaves open</h2>
+<p>The recursive filter is attractive when low latency and a small CPU footprint matter. It needs no training data, has a small number of tunable parameters, and performs predictable work for each pixel. The directional passes are also easy to integrate into an existing video pipeline.</p>
+<p>There are practical limits. The separable passes approximate a full two-dimensional bilateral filter, and the one-way temporal pass can lag scene changes. A fixed range scale may not suit every noise level or scene. The paper identifies adaptive noise estimation and no-reference quality assessment as future work; it also sketches a recursive non-local-means extension using blurred patch-difference signals.</p>
+<p>For a first implementation, start with luminance, tune the spatial and temporal scales on representative footage, and inspect both flat regions and moving edges. The recurrence makes the computation cheap; choosing parameters that remove noise without softening detail remains the main judgment call.</p>
+<hr>
+<p><em>Based on Radhakrishna Achanta, “Real-Time Video Denoising Using Recursive Bilateral Filtering” (20 January 2026).</em></p>
+
+</main>
+
+  <footer>
+  
+  
+  </footer>
+  </body>
+</html>
+
