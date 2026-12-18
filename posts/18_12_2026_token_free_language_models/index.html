@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en-us">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Token-Free Language Models: Teaching LLMs to Read Raw Text | Radhakrishna Achanta</title>
+    <link rel="stylesheet" href="/css/style.css" />
+    <link rel="stylesheet" href="/css/fonts.css" />
+    <script>
+MathJax = {
+  tex: {
+    inlineMath: [['$', '$'], ['\\(', '\\)']],
+    displayMath: [['$$', '$$'], ['\\[', '\\]']]
+  }
+};
+</script>
+<script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+
+    <style>
+      body {
+        max-width: 800px;
+        margin: 40px auto;
+        padding: 0 20px;
+        line-height: 1.6;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        color: #333;
+      }
+      h1, h2, h3 { font-weight: 600; color: #111; }
+      a { color: #000; text-decoration: underline; text-decoration-color: #ccc; text-underline-offset: 4px; }
+      a:hover { text-decoration-color: #000; }
+      nav { margin-bottom: 3rem; font-size: 0.9em; }
+      nav a { margin-right: 15px; text-decoration: none; color: #666; font-weight: 500; }
+      nav a:hover { color: #000; }
+    </style>
+  </head>
+
+  <body>
+    <nav>
+      <a href="/">Home</a>
+    </nav>
+
+<div class="article-meta">
+<h1><span class="title">Token-Free Language Models: Teaching LLMs to Read Raw Text</span></h1>
+
+<h2 class="date">2026/12/18</h2>
+</div>
+
+<main>
+<p>Every large language model in wide use, whether ChatGPT, Claude, Gemini or Llama, reads text through a filter called a <em>tokenizer</em>. Before the model sees a single word, the tokenizer chops the text into pieces drawn from a fixed dictionary of tens or hundreds of thousands of entries. The model never sees letters. It sees dictionary entry numbers.</p>
+<p>That design has worked remarkably well, but it causes a surprising number of problems. For several years researchers have been trying to remove the tokenizer and let models read raw text directly. This article surveys that work: why it matters, why it is harder than it sounds, the main design ideas, and the recent results that have made &ldquo;token-free&rdquo; models competitive.</p>
+<h2 id="what-a-tokenizer-does">What a tokenizer does</h2>
+<p>The most common tokenizers use an algorithm called <strong>byte-pair encoding (BPE)</strong>. Starting from individual characters, BPE repeatedly merges the pair of symbols that appears most often in a large training corpus, until the dictionary reaches a target size. Common words end up as single tokens, while rare words are split into several pieces. A sentence might be tokenized like this:</p>
+<figure style="margin: 1.5em 0;">
+  <div style="display: grid; grid-template-columns: repeat(1, minmax(0, 1fr)); gap: 6px 6px;">
+    
+<div style="text-align: center;">
+  <img src="./fig-bpe-tokens.svg" alt="The sentence &#39;The strawberry tokenizer splits unusual words&#39; split into the tokens The, straw, berry, tokenizer, splits, un, usual and words" loading="lazy" style="width: 100%; height: auto; display: block;">
+</div>
+
+
+  </div>
+  <figcaption style="font-size: 0.9em; font-style: italic; margin-top: 0.6em;"><strong>Figure 1.</strong> One possible BPE tokenization, with each token in its own colour. The exact pieces depend on the tokenizer; ␣ marks a space.</figcaption>
+</figure>
+
+<p>For English, one token covers about four characters on average, so the model handles a sequence about four times shorter than the raw text. That compression matters, because the cost of running a transformer grows quickly with sequence length.</p>
+<h2 id="why-tokenizers-are-a-problem">Why tokenizers are a problem</h2>
+<ul>
+<li><strong>Models can&rsquo;t see spelling.</strong> If &ldquo;strawberry&rdquo; arrives as two or three opaque pieces, the model has no direct view of its letters. This is why language models have famously struggled to count the r&rsquo;s in &ldquo;strawberry&rdquo;, reverse a word, or do simple arithmetic on long numbers, which tokenizers split into arbitrary chunks.</li>
+<li><strong>Languages are treated unequally.</strong> The dictionary is learned mostly from English-heavy data. The same sentence can take <a href="https://arxiv.org/abs/2305.15425">many times more tokens</a> in some other languages, making the model slower, more expensive and often worse for those speakers.</li>
+<li><strong>Small changes cause big shifts.</strong> A typo, an extra space or unusual capitalisation can change the tokenization completely, so the model sees a very different input for almost the same text.</li>
+<li><strong>The dictionary is frozen.</strong> The tokenizer is built once, before training, and can&rsquo;t be changed afterwards without major surgery. Code, DNA sequences, new slang or a new language all have to make do with the original dictionary.</li>
+<li><strong>It is a separate, hand-designed step.</strong> Deep learning&rsquo;s big successes come from learning everything from raw data. The tokenizer is one of the last pieces of a language model that is designed by hand rather than learned.</li>
+</ul>
+<h2 id="the-obvious-fix-and-why-it-is-too-slow">The obvious fix, and why it is too slow</h2>
+<p>The simplest alternative is to drop the dictionary and feed the model raw <strong>bytes</strong>. Every piece of digital text is already stored as a sequence of bytes (using the UTF-8 encoding), and there are only 256 possible byte values. A byte-level model needs no tokenizer, handles every language and symbol, and sees every letter.</p>
+<p>Google&rsquo;s <a href="https://arxiv.org/abs/2105.13626">ByT5</a> (2021) did exactly this and showed that byte-level models are much more robust to typos and noise. The problem is cost. Without compression, the sequence is about four times longer than with tokens. The bulk of a transformer&rsquo;s computation is paid once per position, so that alone means roughly four times the work. Attention, the part of the transformer that compares every position with every other, grows with the square of the length and gets up to sixteen times more expensive.</p>
+<figure style="margin: 1.5em 0;">
+  <div style="display: grid; grid-template-columns: repeat(1, minmax(0, 1fr)); gap: 6px 6px;">
+    
+<div style="text-align: center;">
+  <img src="./fig-sequence-length.svg" alt="Bar chart of positions needed for 1,000 characters: 1,000 raw bytes, 250 BPE tokens, 175 word chunks, 143 adaptive patches and 63 fixed 16-byte patches" loading="lazy" style="width: 100%; height: auto; display: block;">
+</div>
+
+
+  </div>
+  <figcaption style="font-size: 0.9em; font-style: italic; margin-top: 0.6em;"><strong>Figure 2.</strong> Approximate number of positions the main model must process for 1,000 characters of English, and the attention cost relative to BPE tokens. Byte-level models only become affordable if they compress the sequence again.</figcaption>
+</figure>
+
+<blockquote>
+<p><strong>The core challenge.</strong> We want the model to <em>see</em> individual bytes, but we want its expensive part to <em>think</em> over far fewer, larger units, as it does with tokens.</p>
+</blockquote>
+<h2 id="the-key-idea-a-hierarchy-inside-the-model">The key idea: a hierarchy inside the model</h2>
+<p>Almost every successful token-free design uses the same three-part structure. The tokenizer isn&rsquo;t thrown away so much as moved <em>inside</em> the model, where it can be learned:</p>
+<ol>
+<li>A <strong>small encoder</strong> reads the raw bytes and groups them into chunks (often called <em>patches</em>), producing one vector per chunk.</li>
+<li>A <strong>large main model</strong>, an ordinary transformer, processes the much shorter sequence of chunk vectors. This is where almost all the computation and &ldquo;intelligence&rdquo; lives.</li>
+<li>A <strong>small decoder</strong> turns the main model&rsquo;s output back into bytes, generating the next chunk one byte at a time.</li>
+</ol>
+<figure style="margin: 1.5em 0;">
+  <div style="display: grid; grid-template-columns: repeat(1, minmax(0, 1fr)); gap: 6px 6px;">
+    
+<div style="text-align: center;">
+  <img src="./fig-hierarchy.svg" alt="Diagram of a hierarchical byte-level model: bytes flow through a small encoder into chunk vectors, a large main model, and a small decoder that outputs bytes" loading="lazy" style="width: 100%; height: auto; display: block;">
+</div>
+
+
+  </div>
+  <figcaption style="font-size: 0.9em; font-style: italic; margin-top: 0.6em;"><strong>Figure 3.</strong> The common three-part structure. The big model runs on a sequence several times shorter than the raw bytes.</figcaption>
+</figure>
+
+<p>Within this structure, there are three big design questions: <em>where</em> to cut the bytes into chunks, <em>how</em> to turn a chunk into a single vector, and <em>how</em> to generate text back out. The answers explain most of the differences between published models.</p>
+<h2 id="question-1-where-do-chunks-begin-and-end">Question 1: where do chunks begin and end?</h2>
+<p>Figure 4 shows the same sentence split by the main strategies discussed in this section.</p>
+<figure style="margin: 1.5em 0;">
+  <div style="display: grid; grid-template-columns: repeat(1, minmax(0, 1fr)); gap: 6px 6px;">
+    
+<div style="text-align: center;">
+  <img src="./fig-chunking-strategies.svg" alt="The sentence &#39;George Washington crossed the Delaware&#39; split by a BPE tokenizer, into fixed 4-byte chunks, into words, and by predictability" loading="lazy" style="width: 100%; height: auto; display: block;">
+</div>
+
+
+  </div>
+  <figcaption style="font-size: 0.9em; font-style: italic; margin-top: 0.6em;"><strong>Figure 4.</strong> One sentence, four ways to cut it. The BPE and predictability splits are illustrative; real splits depend on the specific tokenizer or model.</figcaption>
+</figure>
+
+<h3 id="fixed-size-chunks">Fixed-size chunks</h3>
+<p>The simplest option is to cut the byte stream every <em>S</em> bytes: bytes 1–4 form the first chunk, bytes 5–8 the second, and so on. Meta&rsquo;s <a href="https://arxiv.org/abs/2305.07185">MEGABYTE</a> (2023) did this. It is easy to implement, and any compression ratio can be chosen.</p>
+<p>But it has a serious weakness. The same word gets chunked differently depending on where it happens to fall. Try it below: notice how each &ldquo;cat&rdquo; lands in a different set of fixed chunks, while the word-based split treats every occurrence identically.</p>
+<figure style="margin: 1.5em 0;">
+  <div class="widget"><noscript>This interactive figure needs JavaScript.</noscript></div>
+  <script src="/posts/18_12_2026_token_free_language_models/chunking-demo.js"></script>
+  <figcaption style="font-size: 0.9em; font-style: italic; margin-top: 0.6em;"><strong>Figure 5.</strong> Interactive: fixed-size and word-based chunks of the same text. Edit the text or move the slider; ␣ marks a space.</figcaption>
+</figure>
+<p>With fixed chunks, the model must learn that dozens of different-looking chunk patterns all secretly contain the same word. That wastes capacity, and the problem gets worse as chunks get longer.</p>
+<h3 id="overlapping-chunks">Overlapping chunks</h3>
+<p>Borrowing from audio processing, one could cut overlapping windows instead, so every byte appears in two or more chunks. This is essentially what a strided convolution does, and Google&rsquo;s <a href="https://arxiv.org/abs/2103.06874">CANINE</a> (2021) compressed characters this way. Overlap smooths over boundaries but doesn&rsquo;t solve the offset problem. It also reduces compression: with 50% overlap, there are twice as many chunks.</p>
+<h3 id="word-based-chunks">Word-based chunks</h3>
+<p>For languages written with spaces, splitting at word boundaries makes each word a consistent unit. <a href="https://arxiv.org/abs/2404.14408">SpaceByte</a> (2024), <a href="https://arxiv.org/abs/2310.11628">Learn Your Tokens</a> (2023) and Aleph Alpha&rsquo;s <a href="https://arxiv.org/abs/2501.10322">Hierarchical Autoregressive Transformers</a> (HAT, 2025) all use this approach. A bonus is that English words average about 5.7 characters including the space, so word chunks compress slightly better than typical tokens. Languages without spaces, like Chinese, Japanese and Thai, need other rules, and very long &ldquo;words&rdquo; such as URLs need to be split. Later HAT models switched to Unicode&rsquo;s standard word-segmentation rules, which handle more languages and cases like camel-case identifiers.</p>
+<h3 id="chunks-based-on-predictability">Chunks based on predictability</h3>
+<p>Meta&rsquo;s <a href="https://arxiv.org/abs/2412.09871">Byte Latent Transformer</a> (BLT, 2024) took a different approach. A small separate model reads the bytes and estimates how hard the next byte is to predict. A new chunk starts wherever the next byte is surprising. After the letters &ldquo;Geo&rdquo;, the rest of &ldquo;rge Washington&rdquo; is easy to guess, so it can all fit into one long chunk. The effect is that the big model spends more of its computation where the text is harder to predict.</p>
+<figure style="margin: 1.5em 0;">
+  <div style="display: grid; grid-template-columns: repeat(1, minmax(0, 1fr)); gap: 6px 6px;">
+    
+<div style="text-align: center;">
+  <img src="./fig-predictability-chunks.svg" alt="Schematic bar chart of next-byte uncertainty for the sentence George Washington crossed the Delaware, with chunk boundaries where uncertainty exceeds a threshold" loading="lazy" style="width: 100%; height: auto; display: block;">
+</div>
+
+
+  </div>
+  <figcaption style="font-size: 0.9em; font-style: italic; margin-top: 0.6em;"><strong>Figure 6.</strong> Schematic of predictability-based chunking (values are illustrative, not from a real model). A new chunk starts wherever the next byte is hard to predict. Predictable stretches, like the end of &ldquo;Washington&rdquo; or &ldquo;the&rdquo; after &ldquo;crossed&rdquo;, are absorbed into long chunks.</figcaption>
+</figure>
+
+<p>In practice, the most uncertain point is usually the start of a word, so these chunks end up roughly aligned with words anyway. The important difference from fixed-size chunks is that boundaries follow the content rather than arbitrary positions.</p>
+<h3 id="learned-chunks">Learned chunks</h3>
+<p>The most ambitious option is to let the model learn where to cut, as part of normal training:</p>
+<ul>
+<li>Google&rsquo;s <a href="https://arxiv.org/abs/2106.12672">Charformer</a> (2021) was an early, &ldquo;soft&rdquo; version. It considered blocks of several sizes at every position and learned how much to weight each, although it still compressed at a fixed rate and only on the input side.</li>
+<li><a href="https://arxiv.org/abs/2507.07955">H-Net</a> (Hwang, Wang and Gu, 2025) learns hard chunk boundaries end to end, by noticing where neighbouring bytes&rsquo; representations change sharply.</li>
+<li><a href="https://arxiv.org/abs/2603.03583">ByteFlow</a> (Rice University and Amazon, 2026) chooses boundaries with an information-theoretic criterion: it keeps the positions that best compress the input. At 1.3 billion parameters it beat a tokenized Llama-style model trained on the same data on six standard benchmarks (63.2% versus 60.2% average accuracy), though it was somewhat slower to train.</li>
+</ul>
+<h2 id="question-2-how-does-a-chunk-become-one-vector">Question 2: how does a chunk become one vector?</h2>
+<p>Each byte starts with its own learned <em>embedding</em>, a list of numbers representing it. A chunk of several bytes needs to be squeezed into one vector for the main model. There are several options:</p>
+<ul>
+<li><strong>Concatenation:</strong> place the byte embeddings side by side to make one long vector (MEGABYTE). Simple, but only works for chunks of fixed size.</li>
+<li><strong>Summing or averaging:</strong> add up the byte embeddings. This handles any length, but a plain sum forgets the order of the letters, as the comparison below shows.</li>
+<li><strong>Bags of letter combinations:</strong> represent a word by the set of three-letter sequences it contains. <a href="https://arxiv.org/abs/2406.19223">T-FREE</a> (2024) does this, and BLT adds similar &ldquo;hashed n-gram&rdquo; information to every byte.</li>
+<li><strong>A small learned encoder:</strong> run a tiny transformer over the chunk&rsquo;s bytes and use its output as the chunk vector (HAT), let each chunk &ldquo;attend&rdquo; to its bytes (BLT), or simply keep the encoder&rsquo;s output at the chunk&rsquo;s last byte (SpaceByte, H-Net). This is the most flexible approach and the most common today.</li>
+</ul>
+<p>How do these handle words of different lengths? Mostly without padding in any meaningful sense. A small encoder simply reads however many bytes the chunk has; padding only appears as a batching detail, hidden from the model by an attention mask. Very long chunks are capped and split.</p>
+<p>Why not just add up the letters? Because many different words contain exactly the same letters. A simple count on a standard English word list of 234,454 words shows how often different words become indistinguishable under each simple encoding:</p>
+<table>
+	<thead>
+			<tr>
+					<th>How a word is encoded</th>
+					<th style="text-align: right">Words that collide with another word</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>Count of each letter (order ignored)</td>
+					<td style="text-align: right">32,926 (14%)</td>
+			</tr>
+			<tr>
+					<td>Letter counts + first and last letter</td>
+					<td style="text-align: right">4,533 (1.9%)</td>
+			</tr>
+			<tr>
+					<td>Set of two-letter sequences, with start/end markers</td>
+					<td style="text-align: right">80 (0.03%)</td>
+			</tr>
+			<tr>
+					<td>Set of three-letter sequences, with start/end markers</td>
+					<td style="text-align: right">2 (0.001%)</td>
+			</tr>
+	</tbody>
+</table>
+<p>Ignoring letter order makes &ldquo;dog&rdquo; and &ldquo;god&rdquo; identical, along with common pairs like <em>on/no</em>, <em>was/saw</em>, <em>from/form</em> and <em>left/felt</em>. Surrounding context can often tell them apart, and people (and large models) can read text with scrambled letters surprisingly well. But it is wasteful to throw the information away when keeping a little order, such as three-letter sequences, costs almost nothing. This is the intuition behind the trigram-based encodings used by T-FREE and BLT.</p>
+<h2 id="question-3-how-does-the-model-write-text-back-out">Question 3: how does the model write text back out?</h2>
+<p>The main model outputs one vector per chunk. It might seem natural to decode that vector into all the bytes of the next chunk at once, predicting each byte independently. This fails in an instructive way.</p>
+<p>Suppose the next chunk could plausibly be <code>the␣</code> or <code>a␣ca</code>. Predicting each position separately, the model might pick the most likely first letter from one option and the most likely second letter from the other:</p>
+<table>
+	<thead>
+			<tr>
+					<th></th>
+					<th>Position 1</th>
+					<th>Position 2</th>
+					<th>Position 3</th>
+					<th>Position 4</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>Plausible option A</td>
+					<td>t</td>
+					<td>h</td>
+					<td>e</td>
+					<td>␣</td>
+			</tr>
+			<tr>
+					<td>Plausible option B</td>
+					<td>a</td>
+					<td>␣</td>
+					<td>c</td>
+					<td>a</td>
+			</tr>
+			<tr>
+					<td>Independent picks can give</td>
+					<td>a</td>
+					<td>h</td>
+					<td>e</td>
+					<td>a</td>
+			</tr>
+	</tbody>
+</table>
+<p>Each letter is individually reasonable, but together they are gibberish, because the letters within a chunk depend on each other. The standard solution is a <strong>small decoder</strong> that writes the chunk one byte at a time, with each byte informed by the bytes before it. Because this decoder is small, it adds little cost. The big model still runs only once per chunk.</p>
+<p>There is a subtler cost, which a 2026 paper from Google DeepMind calls <a href="https://arxiv.org/abs/2605.09630"><em>patch lag</em></a>. While the decoder writes a chunk, it relies on the main model&rsquo;s view from the end of the <em>previous</em> chunk, which grows more out of date the longer the chunk gets. Their fix, <strong>Scratchpad Patching</strong>, briefly refreshes the main model&rsquo;s view in the middle of a chunk, but only where the text is hard to predict. With this, models using very long 16-byte chunks matched a plain byte-level model on downstream tasks while using a 16-times-smaller memory cache and roughly 3–4 times less computation at inference.</p>
+<blockquote>
+<p><strong>A common misconception about cost.</strong> It&rsquo;s tempting to think byte-level models are cheaper because they choose between 256 bytes rather than 100,000+ tokens at each step. That saving is real but modest: in a mid-sized model, the final word-choice layer is often under 10% of the total work, and much less in large models. The real savings come from the main model processing fewer, larger chunks.</p>
+</blockquote>
+<h2 id="going-deeper-more-than-two-levels">Going deeper: more than two levels</h2>
+<p>If grouping bytes into word-like chunks helps, why stop there? Language has structure at many scales: letters, words, phrases, sentences. Two recent models build several levels of chunking into one network.</p>
+<figure style="margin: 1.5em 0;">
+  <div style="display: grid; grid-template-columns: repeat(1, minmax(0, 1fr)); gap: 6px 6px;">
+    
+<div style="text-align: center;">
+  <img src="./fig-multilevel.svg" alt="Diagram of a multi-level hierarchy: bytes are grouped into words, words into pairs, and pairs into groups of four words" loading="lazy" style="width: 100%; height: auto; display: block;">
+</div>
+
+
+  </div>
+  <figcaption style="font-size: 0.9em; font-style: italic; margin-top: 0.6em;"><strong>Figure 7.</strong> A four-level hierarchy in the style of AU-Net. Each level works on a sequence several times shorter than the one below, and the deepest levels look furthest ahead.</figcaption>
+</figure>
+
+<ul>
+<li><strong>AU-Net</strong> (<a href="https://arxiv.org/abs/2506.14761">Videau et al., Meta, 2025</a>) borrows the U-Net shape from image processing. It groups bytes into words, then pairs of words, then groups of up to four words, and expands back down again to produce bytes. The deeper levels must predict further into the future, the next few words rather than the next byte, so they naturally focus on broader meaning. With one level of grouping, it matched strong BPE models at the same training cost, and deeper versions showed promising trends. It also transferred knowledge better to low-resource languages.</li>
+<li><strong>H-Net</strong> is built recursively: its main network can itself be another H-Net. Its two-level version learned both levels of chunking on its own and matched the downstream performance of a standard tokenized transformer twice its size.</li>
+</ul>
+<h2 id="another-route-making-plain-byte-models-efficient">Another route: making plain byte models efficient</h2>
+<p>Not everyone is convinced that a hierarchy is necessary. A parallel line of work keeps one byte per position and makes that cheaper instead:</p>
+<ul>
+<li><a href="https://arxiv.org/abs/2401.13660">MambaByte</a> (2024) replaced the transformer with a state-space model, whose cost grows only linearly with sequence length.</li>
+<li><a href="https://hkunlp.github.io/blog/2025/evabyte/">EvaByte</a> (University of Hong Kong and SambaNova, 2025) is a 6.5-billion-parameter byte model that predicts several future bytes at once with extra output heads and uses a more efficient attention mechanism. It rivalled open tokenized models trained on five times more data and decoded up to twice as fast.</li>
+<li>A <a href="https://arxiv.org/abs/2610.05978">2026 scaling study</a> from East China Normal University found that plain byte-level transformers, given a couple of training tricks, outperformed tokenized transformers of the same parameter count across the sizes tested, from 200 million to 3 billion parameters, partly because they spend more computation per parameter. They scored near-perfectly on character-manipulation tasks where tokenized models struggled. Interestingly, the byte models learned on their own to concentrate information at word-like boundary positions, effectively inventing an internal tokenizer.</li>
+</ul>
+<h2 id="the-main-approaches-at-a-glance">The main approaches at a glance</h2>
+<p>The table below summarises how the main published models answer the three design questions.</p>
+<table>
+	<thead>
+			<tr>
+					<th>Model</th>
+					<th>Where chunks break</th>
+					<th>How a chunk becomes a vector</th>
+					<th>How text is generated</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>ByT5 (2021)</td>
+					<td>No chunks: one byte per position</td>
+					<td>Not applicable</td>
+					<td>One byte at a time</td>
+			</tr>
+			<tr>
+					<td>Charformer (2021)</td>
+					<td>Soft, learned; then a fixed rate</td>
+					<td>Weighted mix of averaged blocks</td>
+					<td>Not compressed (byte by byte)</td>
+			</tr>
+			<tr>
+					<td>MEGABYTE (2023)</td>
+					<td>Fixed size</td>
+					<td>Concatenation</td>
+					<td>Small byte decoder</td>
+			</tr>
+			<tr>
+					<td>SpaceByte (2024)</td>
+					<td>After spaces</td>
+					<td>Encoder output at the boundary</td>
+					<td>Byte-level layers</td>
+			</tr>
+			<tr>
+					<td>T-FREE (2024)</td>
+					<td>Words</td>
+					<td>Sum of letter-trigram embeddings</td>
+					<td>Predicts trigrams, matched to a word list</td>
+			</tr>
+			<tr>
+					<td>BLT (2024)</td>
+					<td>Where the next byte is hard to predict</td>
+					<td>Attention over the chunk&rsquo;s bytes</td>
+					<td>Small byte decoder</td>
+			</tr>
+			<tr>
+					<td>EvaByte (2025)</td>
+					<td>No chunks: one byte per position</td>
+					<td>Not applicable</td>
+					<td>Several bytes per step</td>
+			</tr>
+			<tr>
+					<td>HAT (2025)</td>
+					<td>Words</td>
+					<td>Small encoder with a summary token</td>
+					<td>Small byte decoder</td>
+			</tr>
+			<tr>
+					<td>AU-Net (2025)</td>
+					<td>Words, pairs, groups of four</td>
+					<td>Encoder output at the boundary</td>
+					<td>Expands back through each level</td>
+			</tr>
+			<tr>
+					<td>H-Net (2025)</td>
+					<td>Learned end to end</td>
+					<td>Encoder output at the boundary</td>
+					<td>Small decoder, several levels possible</td>
+			</tr>
+			<tr>
+					<td>ByteFlow (2026)</td>
+					<td>Learned, by a compression criterion</td>
+					<td>Encoder outputs at chosen positions</td>
+					<td>Small byte decoder</td>
+			</tr>
+			<tr>
+					<td>Bolmo (2026)</td>
+					<td>Learned, with one byte of look-ahead</td>
+					<td>Pooled from a small recurrent encoder</td>
+					<td>Small decoder that also marks chunk ends</td>
+			</tr>
+	</tbody>
+</table>
+<h2 id="a-short-history">A short history</h2>
+<ul>
+<li><strong>2021.</strong> <strong>ByT5</strong>, <strong>CANINE</strong> and <strong>Charformer</strong> (Google) show that models can work from raw bytes or characters, with plain bytes, fixed compression and learned soft groupings respectively. <strong>Hourglass Transformers</strong> shorten and re-expand sequences inside the network.</li>
+<li><strong>2023.</strong> <strong>MEGABYTE</strong> (Meta) introduces the encoder, main model and small decoder pattern with fixed-size patches. <strong>Learn Your Tokens</strong> pools characters within words.</li>
+<li><strong>2024.</strong> <strong>MambaByte</strong> applies state-space models to bytes. <strong>SpaceByte</strong> starts patches after spaces. <strong>T-FREE</strong> represents words as sets of letter triples. <strong>BLT</strong> (Meta) introduces predictability-based patches and matches Llama 3 at 8 billion parameters.</li>
+<li><strong>2025.</strong> <strong>EvaByte</strong> scales a plain byte model to 6.5 billion parameters. <strong>HAT</strong> (Aleph Alpha) cleanly separates byte-level and word-level processing. <strong>AU-Net</strong> (Meta) and <strong>H-Net</strong> add multiple levels of hierarchy. Ai2 releases the first <strong>Bolmo</strong> models.</li>
+<li><strong>2026.</strong> <strong>ByteFlow</strong> learns compression-based chunking and beats a tokenized baseline at 1.3 billion parameters. Aleph Alpha <a href="https://arxiv.org/abs/2603.15953">releases HAT models up to 70 billion parameters</a>. <strong>Scratchpad Patching</strong> makes very long patches practical. Ai2&rsquo;s retrofitting work is published in <em>Nature</em>. A scaling study finds plain byte transformers beating tokenized ones as they grow.</li>
+</ul>
+<h2 id="retrofitting-converting-existing-models-to-bytes">Retrofitting: converting existing models to bytes</h2>
+<p>Most token-free research has trained byte-level models from scratch and compared them with tokenized models also trained from scratch. That is expensive, and the best tokenized models keep improving through better data, architectures and fine-tuning. Byte-level research has struggled to keep pace.</p>
+<p>A newer idea is to convert an existing tokenized model instead of starting over. The main transformer of a tokenized model already knows how to reason over chunks of text. If a new byte-level encoder can produce chunk vectors that look like the token vectors the main model expects, the main model can be reused almost as is.</p>
+<p>Aleph Alpha did this in early 2026 by converting <a href="https://arxiv.org/abs/2603.15953">Llama 3.1 8B and 70B</a> into their word-level HAT architecture: new byte encoders and decoders were trained from scratch, and the Llama transformer was adapted to read word vectors instead of tokens. The resulting models improved on the original Llama 3.1 in most English and German benchmarks.</p>
+<h3 id="retrofitting-language-models-to-operate-over-bytes">&ldquo;Retrofitting language models to operate over bytes&rdquo;</h3>
+<p>The most detailed treatment of this idea is the paper <a href="https://www.nature.com/articles/s41586-026-11111-4"><em>Retrofitting language models to operate over bytes</em></a> (Minixhofer et al., <em>Nature</em>, October 2026), from the Allen Institute for AI (Ai2) and collaborators. The authors call the process <strong>byteification</strong>. It happens in two stages:</p>
+<figure style="margin: 1.5em 0;">
+  <div style="display: grid; grid-template-columns: repeat(1, minmax(0, 1fr)); gap: 6px 6px;">
+    
+<div style="text-align: center;">
+  <img src="./fig-byteification.svg" alt="Two-stage byteification: in stage 1 the reused main transformer is frozen while new byte-level parts are trained; in stage 2 everything is trained together" loading="lazy" style="width: 100%; height: auto; display: block;">
+</div>
+
+
+  </div>
+  <figcaption style="font-size: 0.9em; font-style: italic; margin-top: 0.6em;"><strong>Figure 8.</strong> The two stages of byteification. Green parts are trained; the dashed grey part is reused from the original model and kept frozen.</figcaption>
+</figure>
+
+<ol>
+<li><strong>Stage 1:</strong> the original model&rsquo;s main transformer is kept frozen. Only the new parts are trained: a small byte encoder, a boundary predictor that decides where chunks end, and a small byte decoder. They are trained to reproduce the original model&rsquo;s behaviour as closely as possible.</li>
+<li><strong>Stage 2:</strong> everything is unfrozen and trained together, so the model learns to make use of byte-level information. At this stage the model can also be pushed towards longer chunks, making it faster.</li>
+</ol>
+<p>The whole conversion uses less than 1% of a typical pretraining budget (about 49 billion tokens of training). The team converted several open models: <strong>Bolmo 7B</strong> and <strong>Bolmo 1B</strong> from Ai2&rsquo;s own Olmo models, <strong>Bwen 8B</strong> from Qwen3 8B, and <strong>Blama 8B</strong> from Llama 3 8B.</p>
+<p>A few of their design choices are worth noting:</p>
+<ul>
+<li><strong>Chunk boundaries that can peek one byte ahead.</strong> A real tokenizer sees the whole prompt before deciding how to split it, while earlier byte models decided boundaries using only the past. Letting the boundary predictor see one byte of the future when reading the prompt was enough to closely match how tokenizers split text. When generating, the decoder itself signals where each chunk ends.</li>
+<li><strong>Reusing the old dictionary as a hint.</strong> Each byte&rsquo;s embedding is enriched with the original model&rsquo;s embedding of the longest dictionary token ending at that byte. The tokenizer isn&rsquo;t needed to split the text; this is a cheap way to reuse what the original model learned.</li>
+<li><strong>Lightweight local layers.</strong> The encoder and decoder use a fast recurrent layer type (mLSTM) rather than transformers, which keeps inference speed close to the original model&rsquo;s.</li>
+</ul>
+<p>The results: the converted models beat earlier byte-level models of similar size, including a 16.5 percentage point gain over BLT 7B on science and maths benchmarks. They came close to, and sometimes exceeded, the models they were converted from. They were much better at character-level tasks such as spelling, although a reviewer noted that part of this gain came from character-focused training data added during conversion. And because they no longer depend on a fixed dictionary, they could be made faster by training them to use longer chunks, something a tokenized model can only do to a limited extent.</p>
+<p>Perhaps most importantly, byteification links byte-level models to the existing ecosystem. Instead of waiting for someone to fund a full byte-level pretraining run, any strong open model can be converted at a fraction of the cost. The authors also showed that fine-tuned versions of an original model can be converted with no extra training, once its base model has been converted.</p>
+<h2 id="headline-results-so-far">Headline results so far</h2>
+<table>
+	<thead>
+			<tr>
+					<th>Model</th>
+					<th>Scale</th>
+					<th>Reported result</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>BLT (2024)</td>
+					<td>8B, trained from scratch</td>
+					<td>Matches Llama 3 at the same training compute</td>
+			</tr>
+			<tr>
+					<td>EvaByte (2025)</td>
+					<td>6.5B, from scratch</td>
+					<td>Rivals open tokenized models trained on 5× more data</td>
+			</tr>
+			<tr>
+					<td>H-Net (2025)</td>
+					<td>Compute-matched to a 1.3B model</td>
+					<td>Two-level version matches a tokenized model twice its size</td>
+			</tr>
+			<tr>
+					<td>AU-Net (2025)</td>
+					<td>Around 1B, from scratch</td>
+					<td>One level matches BPE at equal compute</td>
+			</tr>
+			<tr>
+					<td>ByteFlow (2026)</td>
+					<td>1.3B, from scratch</td>
+					<td>63.2% vs 60.2% average accuracy against a BPE baseline</td>
+			</tr>
+			<tr>
+					<td>HAT family (2026)</td>
+					<td>7B from scratch; 8B and 70B converted</td>
+					<td>Improves on Llama 3.1 in most English and German benchmarks</td>
+			</tr>
+			<tr>
+					<td>Bolmo (2026)</td>
+					<td>1B–8B, converted</td>
+					<td>Close to the original models; well ahead of earlier byte models</td>
+			</tr>
+			<tr>
+					<td>Scratchpad Patching (2026)</td>
+					<td>About 2B, from scratch</td>
+					<td>16-byte patches match a byte-level baseline at a fraction of the cost</td>
+			</tr>
+	</tbody>
+</table>
+<p>These results come from different datasets, budgets and benchmarks, so they can&rsquo;t be compared directly with each other.</p>
+<h2 id="trade-offs-and-open-questions">Trade-offs and open questions</h2>
+<ul>
+<li><strong>Bytes aren&rsquo;t perfectly fair either.</strong> UTF-8 uses one byte for each English letter but two to four bytes for many other scripts, so byte-level models still process some languages less efficiently. Adaptive chunking helps, but doesn&rsquo;t fully solve it.</li>
+<li><strong>Engineering complexity.</strong> Variable-length chunks, multiple model components and a learned boundary predictor are harder to make fast than a plain transformer. Inference software and hardware have years of optimisation built around tokens. Several of the models above are slower to train or run than a tokenized model of the same size.</li>
+<li><strong>Where should boundaries go?</strong> Fixed sizes, words, predictability and fully learned boundaries all have trade-offs, especially across languages, code and non-text data like DNA. Interestingly, once tricks like Scratchpad Patching are added, simple schemes close much of the gap to sophisticated ones.</li>
+<li><strong>Is a hierarchy needed at all?</strong> Plain byte models keep improving too, and appear to learn their own internal word-like units. Whether explicit chunking or learned internal structure wins at the largest scales is an open question.</li>
+<li><strong>How many levels?</strong> Early results from AU-Net and H-Net suggest that stacking several levels can help. How far that goes is still unknown.</li>
+<li><strong>Comparing fairly.</strong> Models with different units can&rsquo;t be compared by the usual per-token scores. Researchers use <em>bits per byte</em>, a measure of how well a model predicts text that doesn&rsquo;t depend on how the text is chunked. Even so, results are sensitive to data, compute and benchmark choices, and independent replications are still scarce.</li>
+</ul>
+<h2 id="the-bottom-line">The bottom line</h2>
+<p>Token-free models are no longer a curiosity. The field has largely converged on a clear recipe: a small component that reads bytes and groups them, a large model that thinks over the groups, and a small component that writes bytes back out. Models built this way now match or beat tokenized models of similar size in several studies, while seeing every letter, handling any language or symbol, and staying robust to typos. With retrofitting, the cost of getting there has dropped from a full training run to a small fraction of one. The tokenizer, one of the last hand-designed parts of a language model, may finally be on its way out.</p>
+<h2 id="further-reading">Further reading</h2>
+<ol>
+<li>Minixhofer et al. (2026). <a href="https://www.nature.com/articles/s41586-026-11111-4">Retrofitting language models to operate over bytes</a>. <em>Nature</em>. See also the <a href="https://allenai.org/blog/bolmo-nature">Ai2 blog post</a> and <a href="https://github.com/allenai/bolmo-core">code</a>.</li>
+<li>Xue et al. (2021). <a href="https://arxiv.org/abs/2105.13626">ByT5: Towards a token-free future with pre-trained byte-to-byte models</a>.</li>
+<li>Clark et al. (2021). <a href="https://arxiv.org/abs/2103.06874">CANINE: Pre-training an efficient tokenization-free encoder for language representation</a>.</li>
+<li>Tay et al. (2021). <a href="https://arxiv.org/abs/2106.12672">Charformer: Fast character transformers via gradient-based subword tokenization</a>.</li>
+<li>Nawrot et al. (2021). <a href="https://arxiv.org/abs/2110.13711">Hierarchical transformers are more efficient language models</a>.</li>
+<li>Yu et al. (2023). <a href="https://arxiv.org/abs/2305.07185">MEGABYTE: Predicting million-byte sequences with multiscale transformers</a>.</li>
+<li>Thawani et al. (2023). <a href="https://arxiv.org/abs/2310.11628">Learn your tokens: Word-pooled tokenization for language modeling</a>.</li>
+<li>Petrov et al. (2023). <a href="https://arxiv.org/abs/2305.15425">Language model tokenizers introduce unfairness between languages</a>.</li>
+<li>Wang et al. (2024). <a href="https://arxiv.org/abs/2401.13660">MambaByte: Token-free selective state space model</a>.</li>
+<li>Slagle (2024). <a href="https://arxiv.org/abs/2404.14408">SpaceByte: Towards deleting tokenization from large language modeling</a>.</li>
+<li>Deiseroth et al. (2024). <a href="https://arxiv.org/abs/2406.19223">T-FREE: Tokenizer-free generative LLMs via sparse representations</a>.</li>
+<li>Pagnoni et al. (2024). <a href="https://arxiv.org/abs/2412.09871">Byte Latent Transformer: Patches scale better than tokens</a>.</li>
+<li>HKU NLP and SambaNova (2025). <a href="https://hkunlp.github.io/blog/2025/evabyte/">EvaByte: Efficient byte-level language models at scale</a>.</li>
+<li>Neitemeier et al. (2025). <a href="https://arxiv.org/abs/2501.10322">Hierarchical autoregressive transformers: Combining byte- and word-level processing</a>.</li>
+<li>Videau et al. (2025). <a href="https://arxiv.org/abs/2506.14761">From bytes to ideas: Language modeling with autoregressive U-Nets</a>.</li>
+<li>Hwang, Wang &amp; Gu (2025). <a href="https://arxiv.org/abs/2507.07955">Dynamic chunking for end-to-end hierarchical sequence modeling</a> (H-Net).</li>
+<li>Deng et al. (2026). <a href="https://arxiv.org/abs/2603.03583">ByteFlow: Language modeling through adaptive byte compression without a tokenizer</a>.</li>
+<li>Aleph Alpha (2026). <a href="https://arxiv.org/abs/2603.15953">A family of LLMs liberated from static vocabularies</a>.</li>
+<li>Zheng et al. (2026). <a href="https://arxiv.org/abs/2605.09630">Scratchpad patching: Decoupling compute from patch size in byte-level language models</a>.</li>
+<li>Wang et al. (2026). <a href="https://arxiv.org/abs/2610.05978">Byte language models: Scaling, emergent abstractions, and information allocation</a>.</li>
+</ol>
+<hr>
+<p><em>Notes on figures: the sequence-length chart uses typical averages for English text. The predictability chart and the BPE and predictability splits are schematic illustrations, not outputs of a specific model. The word-collision counts use the standard Unix English word list (/usr/share/dict/words, 234,454 distinct lowercase words).</em></p>
+
+</main>
+
+  <footer>
+  
+  
+  </footer>
+  </body>
+</html>
+

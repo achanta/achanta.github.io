@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="220" viewBox="0 0 760 220" aria-label="Bar chart comparing the number of positions needed for 1,000 characters of English text under different schemes.">
+  <style>text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; } .mono { font-family: "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace; }</style>
+  <text x="250" y="37" text-anchor="end" font-size="13" fill="#1f2328">Raw bytes</text>
+  <rect x="260" y="20" width="380" height="24" rx="3" fill="#b5620f" opacity="0.85"/>
+  <text x="648" y="37" font-size="13" fill="#1f2328">1,000 <tspan fill="#5b6470">(≈ 16×)</tspan></text>
+  <text x="250" y="77" text-anchor="end" font-size="13" fill="#1f2328">BPE tokens (~4 bytes each)</text>
+  <rect x="260" y="60" width="95" height="24" rx="3" fill="#2f6fdb" opacity="0.85"/>
+  <text x="363" y="77" font-size="13" fill="#1f2328">250 <tspan fill="#5b6470">(attention cost ≈ 1×)</tspan></text>
+  <text x="250" y="117" text-anchor="end" font-size="13" fill="#1f2328">Word chunks (~5.7 bytes)</text>
+  <rect x="260" y="100" width="67" height="24" rx="3" fill="#2f6fdb" opacity="0.85"/>
+  <text x="335" y="117" font-size="13" fill="#1f2328">175 <tspan fill="#5b6470">(≈ 0.5×)</tspan></text>
+  <text x="250" y="157" text-anchor="end" font-size="13" fill="#1f2328">Adaptive patches (~7 bytes)</text>
+  <rect x="260" y="140" width="54" height="24" rx="3" fill="#2f6fdb" opacity="0.85"/>
+  <text x="322" y="157" font-size="13" fill="#1f2328">143 <tspan fill="#5b6470">(≈ 0.33×)</tspan></text>
+  <text x="250" y="197" text-anchor="end" font-size="13" fill="#1f2328">Fixed 16-byte patches</text>
+  <rect x="260" y="180" width="24" height="24" rx="3" fill="#2f6fdb" opacity="0.85"/>
+  <text x="292" y="197" font-size="13" fill="#1f2328">63 <tspan fill="#5b6470">(≈ 0.06×)</tspan></text>
+</svg>

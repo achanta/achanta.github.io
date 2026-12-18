@@ -10,9 +10,16 @@
 		
 		
 		
-			<lastBuildDate>Mon, 16 Nov 2026 00:00:00 +0000</lastBuildDate>
+			<lastBuildDate>Fri, 18 Dec 2026 00:00:00 +0000</lastBuildDate>
 		
 			<atom:link href="https://achanta.github.io/index.xml" rel="self" type="application/rss+xml" />
+			<item>
+				<title>Token-Free Language Models: Teaching LLMs to Read Raw Text</title>
+				<link>https://achanta.github.io/posts/18_12_2026_token_free_language_models/</link>
+				<pubDate>Fri, 18 Dec 2026 00:00:00 +0000</pubDate>
+				<guid>https://achanta.github.io/posts/18_12_2026_token_free_language_models/</guid>
+				<description>&lt;p&gt;Every large language model in wide use, whether ChatGPT, Claude, Gemini or Llama, reads text through a filter called a &lt;em&gt;tokenizer&lt;/em&gt;. Before the model sees a single word, the tokenizer chops the text into pieces drawn from a fixed dictionary of tens or hundreds of thousands of entries. The model never sees letters. It sees dictionary entry numbers.&lt;/p&gt;&#xA;&lt;p&gt;That design has worked remarkably well, but it causes a surprising number of problems. For several years researchers have been trying to remove the tokenizer and let models read raw text directly. This article surveys that work: why it matters, why it is harder than it sounds, the main design ideas, and the recent results that have made &amp;ldquo;token-free&amp;rdquo; models competitive.&lt;/p&gt;</description>
+			</item>
 			<item>
 				<title>Associative Memory in Machines: From Outer Products to Test-Time Training</title>
 				<link>https://achanta.github.io/posts/16_11_2026_associative_memory_in_machines/</link>

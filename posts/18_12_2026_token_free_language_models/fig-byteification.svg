@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="270" viewBox="0 0 760 270" aria-label="Two-stage byteification: in stage 1 the reused main transformer is frozen while new byte-level parts are trained; in stage 2 everything is trained together.">
+  <style>text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; } .mono { font-family: "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace; }</style>
+  <text x="185" y="22" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">Stage 1: learn to imitate</text>
+  <rect x="30" y="40" width="310" height="36" rx="7" fill="#d8f3dc" stroke="#6cc287" stroke-width="2"/>
+  <text x="185" y="63" text-anchor="middle" font-size="13" fill="#1f2328">new byte decoder (trained)</text>
+  <rect x="30" y="92" width="310" height="56" rx="7" fill="#f3f1ec" stroke="#5b6470" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="185" y="116" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">main transformer</text>
+  <text x="185" y="135" text-anchor="middle" font-size="12" fill="#5b6470">reused from the original model, frozen</text>
+  <rect x="30" y="164" width="310" height="36" rx="7" fill="#d8f3dc" stroke="#6cc287" stroke-width="2"/>
+  <text x="185" y="187" text-anchor="middle" font-size="13" fill="#1f2328">new byte encoder + boundary predictor (trained)</text>
+  <text x="185" y="226" text-anchor="middle" font-size="12" fill="#5b6470">Goal: reproduce the original model's behaviour</text>
+
+  <text x="380" y="125" text-anchor="middle" font-size="26" fill="#5b6470">→</text>
+
+  <text x="575" y="22" text-anchor="middle" font-size="15" font-weight="600" fill="#1f2328">Stage 2: train everything</text>
+  <rect x="420" y="40" width="310" height="36" rx="7" fill="#d8f3dc" stroke="#6cc287" stroke-width="2"/>
+  <text x="575" y="63" text-anchor="middle" font-size="13" fill="#1f2328">byte decoder (trained)</text>
+  <rect x="420" y="92" width="310" height="56" rx="7" fill="#d8f3dc" stroke="#6cc287" stroke-width="2"/>
+  <text x="575" y="116" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">main transformer</text>
+  <text x="575" y="135" text-anchor="middle" font-size="12" fill="#5b6470">now unfrozen and trained too</text>
+  <rect x="420" y="164" width="310" height="36" rx="7" fill="#d8f3dc" stroke="#6cc287" stroke-width="2"/>
+  <text x="575" y="187" text-anchor="middle" font-size="13" fill="#1f2328">byte encoder + boundary predictor (trained)</text>
+  <text x="575" y="226" text-anchor="middle" font-size="12" fill="#5b6470">Goal: learn to use byte-level detail;</text>
+  <text x="575" y="242" text-anchor="middle" font-size="12" fill="#5b6470">optionally move to longer chunks for speed</text>
+</svg>

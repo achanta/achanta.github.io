@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="46" viewBox="0 0 760 46" aria-label="A sentence split into BPE tokens, each shown as a coloured chip.">
+  <style>text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; } .mono { font-family: "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace; }</style>
+  <rect x="119.0" y="8" width="39.0" height="30" rx="4" fill="#dbe8ff"/><text class="mono" x="138.5" y="28.2" text-anchor="middle" font-size="15" textLength="27.0" lengthAdjust="spacingAndGlyphs" fill="#1f2328" xml:space="preserve">The</text>
+  <rect x="161.0" y="8" width="66.0" height="30" rx="4" fill="#ffe3c7"/><text class="mono" x="194.0" y="28.2" text-anchor="middle" font-size="15" textLength="54.0" lengthAdjust="spacingAndGlyphs" fill="#1f2328" xml:space="preserve">␣straw</text>
+  <rect x="230.0" y="8" width="57.0" height="30" rx="4" fill="#d8f3dc"/><text class="mono" x="258.5" y="28.2" text-anchor="middle" font-size="15" textLength="45.0" lengthAdjust="spacingAndGlyphs" fill="#1f2328" xml:space="preserve">berry</text>
+  <rect x="290.0" y="8" width="102.0" height="30" rx="4" fill="#f6d9f2"/><text class="mono" x="341.0" y="28.2" text-anchor="middle" font-size="15" textLength="90.0" lengthAdjust="spacingAndGlyphs" fill="#1f2328" xml:space="preserve">␣tokenizer</text>
+  <rect x="395.0" y="8" width="75.0" height="30" rx="4" fill="#dbe8ff"/><text class="mono" x="432.5" y="28.2" text-anchor="middle" font-size="15" textLength="63.0" lengthAdjust="spacingAndGlyphs" fill="#1f2328" xml:space="preserve">␣splits</text>
+  <rect x="473.0" y="8" width="39.0" height="30" rx="4" fill="#ffe3c7"/><text class="mono" x="492.5" y="28.2" text-anchor="middle" font-size="15" textLength="27.0" lengthAdjust="spacingAndGlyphs" fill="#1f2328" xml:space="preserve">␣un</text>
+  <rect x="515.0" y="8" width="57.0" height="30" rx="4" fill="#d8f3dc"/><text class="mono" x="543.5" y="28.2" text-anchor="middle" font-size="15" textLength="45.0" lengthAdjust="spacingAndGlyphs" fill="#1f2328" xml:space="preserve">usual</text>
+  <rect x="575.0" y="8" width="66.0" height="30" rx="4" fill="#f6d9f2"/><text class="mono" x="608.0" y="28.2" text-anchor="middle" font-size="15" textLength="54.0" lengthAdjust="spacingAndGlyphs" fill="#1f2328" xml:space="preserve">␣words</text>
+</svg>
